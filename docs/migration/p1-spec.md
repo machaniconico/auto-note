@@ -248,7 +248,7 @@ S9 追加テストの入力と期待値(テスト名 / 入力 / 期待値):
 | `io error row tries get and offers retry` | 一覧の行が `error.reason: "io"`、mock の `articles.get` が 1 回目は kind io、2 回目は成功。行を選び、「再試行」を押す。選択で `articles.get` が 1 回呼ばれ、再試行の案内が出てエディタは開かない。再試行でもう 1 回呼ばれ、エディタが開く(`unsupported_location` と違い、読み取り不可の扱いにしない) |
 | `restore offer survives autosave.read failure` | get の `autosave.restorable` が true、mock の `autosave.read` が kind io。提案で「はい」を押す。エラーの案内が出る。エディタは記事の text のままで、未保存にならない。`autosave.clear` は呼ばれない |
 
-E2E(実アプリ + 実サイドカー + 一時 project。**実行手段は tauri-driver を想定、この環境で動くかは未検証**):
+E2E(実サイドカー + 一時 project。**実行手段は 2026-12-05 に変更**: Playwright の Chromium + Vite + WebSocket 中継 `app/e2e/bridge.mjs` + 実サイドカー。テスト専用トランスポートは `VITE_E2E_BRIDGE` のときだけ有効。Tauri シェル本体の経路(invoke → Rust、閉じる確認の Tauri 分岐、`open_project_path`、実 IME、`\\?\` と junction)は、P2 着手前に Windows の `tauri dev` で下の 5 シナリオを手動で 1 回確認する。実アプリでの自動 E2E は P7 までに入れる):
 | シナリオ名 | 手順と期待 |
 |---|---|
 | `e2e_list_edit_save_reload` | 一覧で CRLF の記事を選ぶ → 1 行足す → 保存 → 再読込。エディタの内容が保存した内容と一致し、ディスクは CRLF のまま。一覧の先頭にその記事が来る |

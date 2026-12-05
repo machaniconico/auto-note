@@ -1,16 +1,16 @@
 id,tab,label,handler,kind,phase,api_method,status,note
 new_article,ホーム,新規記事,new_article,button,P1,articles.create,done,ボタン+ショートカット+パレットから呼ばれる; ショートカット <Control-n>
-show_command_palette,ホーム,コマンド検索,show_command_palette,button,P1,,todo,ボタン+ショートカット+イベントから呼ばれる; ショートカット <Control-k>; UI内で完結(RPC不要の見込み)
+show_command_palette,ホーム,コマンド検索,show_command_palette,button,P4,,todo,ボタン+ショートカット+イベントから呼ばれる; ショートカット <Control-k>; UI内で完結(RPC不要の見込み); P1 から P4 へ移送(2026-12-05、P1 の SPEC に基準なし)
 clear_article_filters,記事,絞り込み解除,clear_article_filters,button,P1,articles.list,done,
 copy_selected,記事,本文コピー,copy_selected,button,P1,articles.copyText,done,ボタン+ショートカット+パレットから呼ばれる; ショートカット <Control-Shift-C>; ボタン表記: 本文コピー / 本文 / 全文 / タグ
 duplicate_selected_article_action,記事,複製,duplicate_selected_article_action,button,P1,articles.duplicate,done,ボタン+パレットの両方; パレット表記: 記事を複製
-export_inventory_action,記事,CSV出力,export_inventory_action,button,P1,articles.exportCsv,todo,ボタン+パレットの両方; パレット表記: 記事CSV出力; ボタン表記: CSV出力 / 記事CSV出力; 他タブにも配置: ヘルプ
+export_inventory_action,記事,CSV出力,export_inventory_action,button,P4,articles.exportCsv,todo,ボタン+パレットの両方; パレット表記: 記事CSV出力; ボタン表記: CSV出力 / 記事CSV出力; 他タブにも配置: ヘルプ; P1 から P4 へ移送(2026-12-05、P1 の SPEC に基準なし)
 mark_published,記事,公開済みにする,mark_published,button,P1,articles.markPublished,done,ボタン表記: 公開済みにする / 選択記事を公開済みにする; 他タブにも配置: 予定
-on_editor_modified,記事,エディタ変更(未保存フラグ),on_editor_modified,event,P1,,todo,イベント: <<Modified>>; UI内で完結(RPC不要の見込み)
+on_editor_modified,記事,エディタ変更(未保存フラグ),on_editor_modified,event,P1,,done,イベント: <<Modified>>; UI内で完結(RPC不要の見込み); P1 で実装(editor-store の dirty 判定)
 on_select_article,記事,記事一覧の選択,on_select_article,event,P1,articles.get,done,イベント: <<TreeviewSelect>>
-open_dashboard,記事,ダッシュボード,open_dashboard,button,P1,articles.openDashboard,todo,
-open_selected_file,記事,ファイルを開く,open_selected_file,button,P1,articles.get,todo,ボタン表記: ファイルを開く / 外部で開く
-open_selected_history_folder,記事,履歴フォルダ,open_selected_history_folder,button,P1,history.list,todo,
+open_dashboard,記事,ダッシュボード,open_dashboard,button,P4,articles.openDashboard,todo,P1 から P4 へ移送(2026-12-05、P1 の SPEC に基準なし)
+open_selected_file,記事,ファイルを開く,open_selected_file,button,P1,articles.get,done,ボタン表記: ファイルを開く / 外部で開く; P1 で実装(Rust open_project_path)
+open_selected_history_folder,記事,履歴フォルダ,open_selected_history_folder,button,P1,history.list,done,P1 で実装(history.list ensureDir + open_project_path)
 refresh_articles,記事,記事一覧の絞り込み入力・状態フィルタ,refresh_articles,event,P1,articles.list,done,
 reload_editor,記事,再読込,reload_editor,button,P1,articles.get,done,
 restore_selected_history,記事,履歴復元,restore_selected_history,button,P1,history.restore,done,ボタン+イベントの両方; ボタン表記: 履歴復元 / 復元
@@ -18,18 +18,18 @@ save_editor,記事,保存,save_editor,button,P1,articles.save,done,ボタン+シ
 save_status,記事,保存,save_status,button,P1,articles.setStatus,done,
 show_autosave_dialog,記事,自動退避,show_autosave_dialog,button,P1,autosave.read,done,ボタン+パレットの両方; ボタン表記: 自動退避 / 復元して編集 / 削除
 show_selected_history,記事,保存履歴,show_selected_history,button,P1,history.list,done,
-_bind_mousewheel,global,スクロール領域に入るとホイールを有効化,_bind_mousewheel,event,P1,,todo,イベント: <Enter>; UI内で完結(RPC不要の見込み)
+_bind_mousewheel,global,スクロール領域に入るとホイールを有効化,_bind_mousewheel,event,P1,,dropped,イベント: <Enter>; UI内で完結(RPC不要の見込み); 廃止: Tk のスクロール領域・Notebook 固有。WebView の標準スクロールとルーターで代替
 _initial_refresh,global,起動直後の初回読み込み,_initial_refresh,timer,P1,articles.list,done,
-_on_body_configure,global,スクロール領域のサイズ変更,_on_body_configure,event,P1,,todo,イベント: <Configure>; UI内で完結(RPC不要の見込み)
-_on_canvas_configure,global,スクロール領域の幅追従,_on_canvas_configure,event,P1,,todo,イベント: <Configure>; UI内で完結(RPC不要の見込み)
-_on_mousewheel,global,マウスホイールでスクロール,_on_mousewheel,event,P1,,todo,"イベント: <MouseWheel>,<Button-4>,<Button-5>; UI内で完結(RPC不要の見込み)"
-_on_notebook_tab_changed,global,タブ切替,_on_notebook_tab_changed,event,P1,,todo,イベント: <<NotebookTabChanged>>; UI内で完結(RPC不要の見込み)
-_unbind_mousewheel,global,スクロール領域を出るとホイールを無効化,_unbind_mousewheel,event,P1,,todo,イベント: <Leave>; UI内で完結(RPC不要の見込み)
+_on_body_configure,global,スクロール領域のサイズ変更,_on_body_configure,event,P1,,dropped,イベント: <Configure>; UI内で完結(RPC不要の見込み); 廃止: Tk のスクロール領域・Notebook 固有。WebView の標準スクロールとルーターで代替
+_on_canvas_configure,global,スクロール領域の幅追従,_on_canvas_configure,event,P1,,dropped,イベント: <Configure>; UI内で完結(RPC不要の見込み); 廃止: Tk のスクロール領域・Notebook 固有。WebView の標準スクロールとルーターで代替
+_on_mousewheel,global,マウスホイールでスクロール,_on_mousewheel,event,P1,,dropped,"イベント: <MouseWheel>,<Button-4>,<Button-5>; UI内で完結(RPC不要の見込み); 廃止: Tk のスクロール領域・Notebook 固有。WebView の標準スクロールとルーターで代替"
+_on_notebook_tab_changed,global,タブ切替,_on_notebook_tab_changed,event,P1,,dropped,イベント: <<NotebookTabChanged>>; UI内で完結(RPC不要の見込み); 廃止: Tk のスクロール領域・Notebook 固有。WebView の標準スクロールとルーターで代替
+_unbind_mousewheel,global,スクロール領域を出るとホイールを無効化,_unbind_mousewheel,event,P1,,dropped,イベント: <Leave>; UI内で完結(RPC不要の見込み); 廃止: Tk のスクロール領域・Notebook 固有。WebView の標準スクロールとルーターで代替
 ask_article_template,global,記事テンプレート選択ダイアログ,ask_article_template,button,P1,articles.templates,done,ボタン+イベントの両方; ボタン表記: 作成へ進む / キャンセル
 autosave_editor_loop,global,自動退避の定期保存,autosave_editor_loop,timer,P1,autosave.write,done,
-notify,global,起動時の通知表示,notify,timer,P1,,todo,UI内で完結(RPC不要の見込み)
+notify,global,起動時の通知表示,notify,timer,P4,,todo,UI内で完結(RPC不要の見込み); P1 から P4 へ移送(2026-12-05、P1 の SPEC に基準なし)
 offer_autosave_restore,global,記事選択後の自動退避の復元提案,offer_autosave_restore,timer,P1,autosave.read,done,
-on_close,global,ウィンドウを閉じる,on_close,event,P1,,todo,イベント: WM_DELETE_WINDOW
+on_close,global,ウィンドウを閉じる,on_close,event,P1,,done,イベント: WM_DELETE_WINDOW; P1 で実装(ArticlesPage の閉じる確認)
 refresh_all,global,更新,refresh_all,button,P1,articles.list,done,ボタン+ショートカット+パレットから呼ばれる; ショートカット <F5>
 review_all_to_tab,ホーム,記事レビュー,review_all_to_tab,button,P2,review.all,todo,ボタン+パレットの両方; パレット表記: レビュー一覧
 run_check_all,ホーム,全体チェック,run_check_all,button,P2,check.all,todo,ボタン+パレットの両方; 他タブにも配置: 記事・チェック
@@ -235,7 +235,7 @@ open_terms_draft,ヘルプ,利用条件,open_terms_draft,button,P6,commercial.op
 show_commercial_setup_status_action,ヘルプ,販売者情報確認,show_commercial_setup_status_action,button,P6,commercial.showCommercialSetupStatus,todo,ボタン+パレットの両方; 他タブにも配置: ホーム・初回・設定・診断
 _finish_commercial_readiness,global,販売準備チェック完了後の反映,_finish_commercial_readiness,timer,P6,job.done,todo,
 _refresh_commercial_setup_progress,global,販売者情報の入力変更,_refresh_commercial_setup_progress,event,P6,commercial.refreshCommercialSetupProgress,todo,
-_open_path,記事,退避フォルダ,_open_path,button,P1,,todo,自動退避ダイアログのボタン(退避フォルダを開く)
+_open_path,記事,退避フォルダ,_open_path,button,P4,,todo,自動退避ダイアログのボタン(退避フォルダを開く); P1 から P4 へ移送(2026-12-05、P1 の SPEC に基準なし)
 _run_browser_post_worker,global,ブラウザ公開ワーカー,_run_browser_post_worker,event,P3,,dropped,スレッドの本体で、起動側の _start_browser_post 経由の公開 行がユーザー操作を担う。ユーザー操作ではない
 _run_home_refresh_worker,global,ホーム更新ワーカー,_run_home_refresh_worker,event,P4,,dropped,スレッドの本体で、起動側の refresh_home 行がユーザー操作を担う。ユーザー操作ではない
 _safe_mtime,global,レポートの更新時刻取得,_safe_mtime,event,P4,,dropped,内部の補助参照で、ユーザー操作ではない(ラムダ内で呼ぶ補助関数)
