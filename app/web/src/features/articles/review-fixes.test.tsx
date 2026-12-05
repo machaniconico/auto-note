@@ -775,3 +775,47 @@ test("review2-f3 a conflict during save-and-leave keeps all callers waiting for 
   await saveAndLeave;
   expect(calls("articles.save").at(-1)).toEqual({ path: PATH_A, text: "v2", baseHash: "external" });
 });
+
+// 最終レビュー(異系統)の指摘の回帰テスト。テスト名の final-fN が指摘番号。
+test("final-f1 Ctrl+S while the unsaved-changes dialog is open does not save after Cancel", async () => {
+  await openPage();
+  typeInto(TEXT_A + "追記");
+  fireEvent.click(row("記事B"));
+  const dialog = await screen.findByRole("dialog");
+  expect(fireEvent.keyDown(dialog, { key: "s", ctrlKey: true })).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+  await vi.waitFor(() => { expect(screen.queryByRole("dialog")).toBeNull(); });
+  await settle();
+  await settle();
+  expect(calls("articles.save")).toEqual([]);
+  expect(editor().value).toBe(TEXT_A + "追記");
+  expect(screen.getByText("未保存")).toBeTruthy();
+});
+
+test("final-f2 key repeat and a second Ctrl+S with the same text do not queue another write", async () => {
+  const first = deferred();
+  handlers["articles.save"] = () => first.promise;
+  await openPage();
+  typeInto(TEXT_A + "追記");
+  ctrlS();
+  await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(1); });
+
+  expect(ctrlS({ repeat: true })).toBe(false);
+  ctrlS();
+  first.resolve({ ...ref(PATH_A, "hA2"), changed: true, parseError: null });
+  await vi.waitFor(() => { expect(screen.queryByText("未保存")).toBeNull(); });
+  await settle();
+  expect(calls("articles.save")).toEqual([{ path: PATH_A, text: TEXT_A + "追記", baseHash: "hA" }]);
+});
+
+test("final-f3 Ctrl+S reported as an IME Process key saves the committed text on compositionend", async () => {
+  await openPage();
+  fireEvent.compositionStart(editor());
+  typeInto(TEXT_A + "へんかん");
+  expect(fireEvent.keyDown(editor(), { key: "Process", code: "KeyS", ctrlKey: true, isComposing: true })).toBe(false);
+  typeInto(TEXT_A + "変換");
+  fireEvent.compositionEnd(editor());
+
+  await vi.waitFor(() => { expect(calls("articles.save")).toEqual([{ path: PATH_A, text: TEXT_A + "変換", baseHash: "hA" }]); });
+  await vi.waitFor(() => { expect(screen.queryByText("未保存")).toBeNull(); });
+});

@@ -185,10 +185,14 @@ export function ArticlesPage() {
       void save(event.target === editor ? editor?.value : undefined);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-      const { doc, generation, save } = store.getState();
+      // IME 変換中は key が "Process" になるので、物理キー(code)でも S を判定する。
+      const isS = event.key === "s" || event.key === "S" || event.code === "KeyS";
+      if (!(event.ctrlKey || event.metaKey) || !isS) return;
+      const { doc, dialog, generation, save } = store.getState();
       if (!doc) return;
       event.preventDefault();
+      // 押しっぱなしの自動反復は新しい保存要求ではない。ダイアログ表示中の Ctrl+S は無視する(save 側の注記参照)。
+      if (event.repeat || dialog) return;
       if (composing === generation || event.isComposing) saveAfterComposition = generation;
       else void save();
     };

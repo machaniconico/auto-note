@@ -1,15 +1,32 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
 const require = createRequire(new URL("../web/package.json", import.meta.url));
 const { WebSocketServer } = require("ws");
 
 const timeoutMs = 30_000;
+const windows = process.platform === "win32";
+const repoDir = fileURLToPath(new URL("../../", import.meta.url));
+
+/**
+ * サイドカーを起動する Python。AUTO_NOTE_PYTHON → リポジトリ直下の venv(.venv / venv)
+ * → ~/.venvs/auto-note → PATH 上の python(Windows)/ python3 の順に使う。
+ */
+export function sidecarPython() {
+  if (process.env.AUTO_NOTE_PYTHON) return process.env.AUTO_NOTE_PYTHON;
+  const executable = windows ? join("Scripts", "python.exe") : join("bin", "python");
+  const venvs = [join(repoDir, ".venv"), join(repoDir, "venv"), join(homedir(), ".venvs", "auto-note")];
+  const found = venvs.map((venv) => join(venv, executable)).find((candidate) => existsSync(candidate));
+  return found ?? (windows ? "python" : "python3");
+}
 const restartedError = {
   code: -32000,
   message: "Sidecar stopped",
@@ -88,7 +105,7 @@ export async function startBridge(projectDir) {
 
   function startChild() {
     const processHandle = spawn(
-      process.env.AUTO_NOTE_PYTHON || "/home/macha/.venvs/auto-note/bin/python",
+      sidecarPython(),
       ["-m", "auto_note.api.server", "--project-dir", project.projectDir, "--enable-test-methods"],
       { env: { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" }, stdio: ["pipe", "pipe", "inherit"] },
     );
@@ -123,6 +140,11 @@ export async function startBridge(projectDir) {
   async function stopChild() {
     const child = current;
     if (!child) return;
+    // Windows の venv の python.exe は本体を子プロセスで起動するランチャーなので、プロセスツリーごと止める。
+    if (windows && child.process.pid !== undefined) {
+      const taskkill = spawn("taskkill", ["/pid", String(child.process.pid), "/T", "/F"], { stdio: "ignore" });
+      await new Promise((resolve) => { taskkill.once("close", resolve); taskkill.once("error", resolve); });
+    }
     child.process.kill("SIGKILL");
     await child.closed;
   }

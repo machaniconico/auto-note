@@ -100,8 +100,12 @@ jobs:
       - run: npm run test:acceptance
 
   e2e:
-    name: e2e
-    runs-on: ubuntu-latest
+    name: e2e (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -127,7 +131,7 @@ jobs:
       - name: e2e
         working-directory: app/web
         env:
-          # app/e2e/bridge.mjs が実サイドカーを起動する Python
+          # app/e2e/bridge.mjs が実サイドカーを起動する Python(setup-python の python は両 OS にある)
           AUTO_NOTE_PYTHON: python
         run: npm run e2e
 
@@ -153,7 +157,8 @@ jobs:
       - name: Web build
         working-directory: app/web
         run: npm run build
-      # tauri.conf.json の beforeBuildCommand が web build を再度走らせる(cwd = app/web)。
+      # tauri.conf.json の beforeBuildCommand が web build を再度走らせる。cwd は "../web" で、
+      # Tauri CLI は hook の前に src-tauri へ移るので、検出したフロントの場所によらず app/web になる。
       - name: Build NSIS installer
         # Tauri CLI はフロントのディレクトリを自動検出すると app/e2e/package.json を拾うため、
         # TAURI_APP_PATH / TAURI_FRONTEND_PATH で明示する(app/web からだと src-tauri を見つけられない)

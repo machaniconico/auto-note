@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,12 +20,14 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   project: async ({}, use) => {
-    const project = projectFiles(await mkdtemp(join(tmpdir(), "auto-note-e2e-")));
+    // Windows の TEMP は 8.3 短縮形(RUNNER~1)のことがあるので、サイドカーが返す絶対パスとそろえて長い形にする。
+    const project = projectFiles(await realpath(await mkdtemp(join(tmpdir(), "auto-note-e2e-"))));
     try {
       await mkdir(project.articlesDir);
       await use(project);
     } finally {
-      await rm(project.projectDir, { recursive: true, force: true });
+      // Windows では止めた直後のサイドカーがファイルを掴んでいることがあるので再試行する。
+      await rm(project.projectDir, { recursive: true, force: true, maxRetries: 5 });
     }
   },
 
