@@ -46,6 +46,11 @@ jobs:
         timeout-minutes: 10
         run: python -m unittest discover -s tests
 
+      - name: Create project virtualenv for diagnostics
+        shell: pwsh
+        # quality gate の診断はプロジェクト直下の .venv を必須とみなす(利用者環境と同じ配置)
+        run: python -m venv .venv
+
       - name: Run product quality gate
         shell: pwsh
         run: python -m auto_note quality --project-dir . --product-only
