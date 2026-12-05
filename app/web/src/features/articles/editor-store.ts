@@ -115,7 +115,15 @@ interface Snapshot extends Identity {
 interface LeaveRequest {
   target: SwitchTarget | null;
   external: boolean;
+  decision: Decision | null;
   result: Promise<boolean>;
+}
+
+interface SaveRequest {
+  owner: Identity;
+  leave: LeaveRequest | null;
+  text: string | null;
+  done: Promise<void>;
 }
 
 export function createEditorStore(queryClient: QueryClient) {
@@ -125,7 +133,7 @@ export function createEditorStore(queryClient: QueryClient) {
     let leave: LeaveRequest | null = null;
     let answer: ((decision: Decision) => void) | null = null;
     // 待っているか実行中の保存。同じ記事・同じ本文への保存要求はこれに合流させ、書き込みを重ねない。
-    let saveRequest: { owner: Identity; text: string | null; done: Promise<void> } | null = null;
+    let saveRequest: SaveRequest | null = null;
 
     const refreshList = () => queryClient.invalidateQueries({ queryKey: ["articles.list"] });
     const identity = (): Identity => ({ articleIdentity: get().current, generation: get().generation });
@@ -285,6 +293,7 @@ export function createEditorStore(queryClient: QueryClient) {
           const decision = await ask({
             kind: "leave", switching: request.target !== null, backup: status, revision: draft.revision,
           });
+          request.decision ??= decision;
           if (decision === "cancel" || !matches(start)) return false;
           const latest = snapshot();
           if (decision === "save") {
@@ -318,6 +327,7 @@ export function createEditorStore(queryClient: QueryClient) {
       const request: LeaveRequest = {
         target,
         external: target === null,
+        decision: null,
         result: enqueue(async (start) => {
           try {
             return await runLeave(request, start);
@@ -375,29 +385,32 @@ export function createEditorStore(queryClient: QueryClient) {
       },
 
       save: async (text) => {
-        // 離れる確認(や他のダイアログ)が出ている間、または離れる処理を待っている間の保存要求は無視する。
-        // 受け付けると離れる処理の後ろに並び、キャンセルを押した後で記事を書いてしまう。
-        // 保存したいときはダイアログの「保存」を押す。
-        if (get().busy || !get().doc || get().dialog || leave) return;
+        if (get().busy || !get().doc || get().dialog) return;
         const owner = identity();
+        const pendingLeave = leave;
         if (text !== undefined) get().setText(text);
         // 同じ記事への保存がまだ始まっていなければ、始まった時点の本文を書くのでそれに合流する。
         // 実行中なら、書いている本文が今の本文と同じときだけ合流する。
         const queued = saveRequest;
         if (
           queued && queued.owner.articleIdentity === owner.articleIdentity && queued.owner.generation === owner.generation
+          && (queued.leave === pendingLeave || (!pendingLeave && queued.leave?.decision === "cancel"))
           && (queued.text === null || queued.text === get().text)
         ) {
           await queued.done;
           return;
         }
-        const request: { owner: Identity; text: string | null; done: Promise<void> } = {
-          owner, text: null, done: Promise.resolve(),
+        const request: SaveRequest = {
+          owner, leave: pendingLeave, text: null, done: Promise.resolve(),
         };
         request.done = enqueue(async (start) => {
           request.text = start.textSnapshot;
           try {
-            if (matches(owner) && !get().dialog) await saveAndReport(start);
+            // A shortcut queued before the leave dialog can write only if the
+            // first choice was Cancel. A retried Discard can prompt again.
+            if ((!pendingLeave || pendingLeave.decision === "cancel") && matches(owner) && !get().dialog) {
+              await saveAndReport(start);
+            }
           } finally {
             if (saveRequest === request) saveRequest = null;
           }

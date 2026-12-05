@@ -819,3 +819,60 @@ test("final-f3 Ctrl+S reported as an IME Process key saves the committed text on
   await vi.waitFor(() => { expect(calls("articles.save")).toEqual([{ path: PATH_A, text: TEXT_A + "変換", baseHash: "hA" }]); });
   await vi.waitFor(() => { expect(screen.queryByText("未保存")).toBeNull(); });
 });
+
+test.each([
+  { name: "final2-f1 saves A after Cancel", choice: "キャンセル", stays: true, saves: true, fails: false },
+  { name: "writes only once after Save", choice: "保存", stays: false, saves: true, fails: false },
+  { name: "drops the shortcut after a failed Save", choice: "保存", stays: true, saves: true, fails: true },
+  { name: "drops the shortcut after Discard", choice: "破棄", stays: false, saves: false, fails: false },
+])("$name when Ctrl+S is pressed during the pre-dialog backup", async ({ choice, stays, saves, fails }) => {
+  const backup = deferred();
+  const text = TEXT_A + "追記";
+  handlers["autosave.write"] = () => backup.promise;
+  if (fails) handlers["articles.save"] = () => { throw rpcError("io"); };
+  await openPage();
+  typeInto(text);
+  fireEvent.click(row("記事B"));
+  await vi.waitFor(() => { expect(calls("autosave.write")).toEqual([{ path: PATH_A, text }]); });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(ctrlS()).toBe(false);
+  expect(calls("articles.save")).toEqual([]);
+
+  backup.resolve({ written: true, sizeBytes: 1 });
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: choice }));
+  await vi.waitFor(() => {
+    expect(editor().value).toBe(stays ? text : TEXT_B);
+    expect(calls("articles.save")).toHaveLength(saves ? 1 : 0);
+    if (fails) expect(screen.getByText("未保存")).toBeTruthy();
+    else expect(screen.queryByText("未保存")).toBeNull();
+  });
+  await settle();
+  expect(calls("articles.save")).toEqual(saves ? [{ path: PATH_A, text, baseHash: "hA" }] : []);
+});
+
+test("final2-f2 Ctrl+S uses the produced key outside IME composition", async () => {
+  await openPage();
+  const text = TEXT_A + "追記";
+  typeInto(text);
+  expect(ctrlS({ key: "o", code: "KeyS" })).toBe(true);
+  await settle();
+  expect(calls("articles.save")).toEqual([]);
+  expect(ctrlS({ key: "s", code: "KeyO" })).toBe(false);
+  await vi.waitFor(() => { expect(calls("articles.save")).toEqual([{ path: PATH_A, text, baseHash: "hA" }]); });
+});
+
+test("final2-f3 Ctrl+S in the New Article title field is prevented without saving", async () => {
+  await openPage();
+  const text = TEXT_A + "追記";
+  typeInto(text);
+  fireEvent.click(screen.getByRole("button", { name: "新規作成" }));
+  const dialog = screen.getByRole("dialog", { name: "新しい記事" });
+  const title = within(dialog).getByRole("textbox", { name: "タイトル" });
+  expect(fireEvent.keyDown(title, { key: "s", code: "KeyS", ctrlKey: true })).toBe(false);
+  fireEvent.click(within(dialog).getByRole("button", { name: "キャンセル" }));
+  await settle();
+  expect(calls("articles.save")).toEqual([]);
+  expect(editor().value).toBe(text);
+  expect(screen.getByText("未保存")).toBeTruthy();
+});

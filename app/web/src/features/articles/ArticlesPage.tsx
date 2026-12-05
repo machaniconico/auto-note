@@ -171,6 +171,8 @@ export function ArticlesPage() {
   useEffect(() => {
     let composing: number | null = null;
     let saveAfterComposition: number | null = null;
+    const modalOpen = () => store.getState().dialog !== null
+      || document.querySelector('[aria-modal="true"], dialog:modal') !== null;
 
     const onCompositionStart = () => {
       composing = store.getState().generation;
@@ -180,20 +182,20 @@ export function ArticlesPage() {
       const pending = saveAfterComposition;
       saveAfterComposition = null;
       const { generation, save } = store.getState();
-      if (pending !== generation) return;
+      if (pending !== generation || modalOpen()) return;
       const editor = editorRef.current;
       void save(event.target === editor ? editor?.value : undefined);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      // IME 変換中は key が "Process" になるので、物理キー(code)でも S を判定する。
-      const isS = event.key === "s" || event.key === "S" || event.code === "KeyS";
+      const imeKey = event.isComposing || event.key === "Process";
+      const isS = event.key === "s" || event.key === "S" || (imeKey && event.code === "KeyS");
       if (!(event.ctrlKey || event.metaKey) || !isS) return;
-      const { doc, dialog, generation, save } = store.getState();
-      if (!doc) return;
+      const { doc, generation, save } = store.getState();
+      const blocked = modalOpen();
+      if (!doc && !blocked) return;
       event.preventDefault();
-      // 押しっぱなしの自動反復は新しい保存要求ではない。ダイアログ表示中の Ctrl+S は無視する(save 側の注記参照)。
-      if (event.repeat || dialog) return;
-      if (composing === generation || event.isComposing) saveAfterComposition = generation;
+      if (event.repeat || blocked) return;
+      if (composing === generation || imeKey) saveAfterComposition = generation;
       else void save();
     };
 

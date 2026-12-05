@@ -141,11 +141,34 @@ export async function startBridge(projectDir) {
     const child = current;
     if (!child) return;
     // Windows の venv の python.exe は本体を子プロセスで起動するランチャーなので、プロセスツリーごと止める。
-    if (windows && child.process.pid !== undefined) {
-      const taskkill = spawn("taskkill", ["/pid", String(child.process.pid), "/T", "/F"], { stdio: "ignore" });
-      await new Promise((resolve) => { taskkill.once("close", resolve); taskkill.once("error", resolve); });
+    if (windows) {
+      const { pid } = child.process;
+      if (pid !== undefined) {
+        const systemRoot = process.env.SystemRoot;
+        if (!systemRoot || !isAbsolute(systemRoot)) {
+          throw new Error("SystemRoot must be an absolute path to run taskkill.exe");
+        }
+        const executable = join(systemRoot, "System32", "taskkill.exe");
+        const taskkill = spawn(executable, ["/pid", String(pid), "/T", "/F"], { stdio: ["ignore", "pipe", "pipe"] });
+        let reportedTermination = false;
+        taskkill.stdout.on("data", () => { reportedTermination = true; });
+        let stderr = "";
+        taskkill.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+        const [code, signal] = await once(taskkill, "close");
+        // An absent PID produces a single diagnostic quoting that PID. Reject
+        // partial tree failures, which can also return 128.
+        const exited = child.process.exitCode !== null || child.process.signalCode !== null;
+        const diagnostic = stderr.trim();
+        const missing = code === 128 && exited && !reportedTermination
+          && diagnostic.includes(`"${pid}"`) && !/[\r\n]/.test(diagnostic);
+        if (code !== 0 && !missing) {
+          const status = signal ?? `exit code ${code}`;
+          throw new Error(`taskkill.exe failed for PID ${pid} (${status})${diagnostic ? `: ${diagnostic}` : ""}`);
+        }
+      }
+    } else {
+      child.process.kill("SIGKILL");
     }
-    child.process.kill("SIGKILL");
     await child.closed;
   }
 
