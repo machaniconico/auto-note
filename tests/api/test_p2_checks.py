@@ -52,15 +52,17 @@ def project(tmp_path: Path) -> Path:
         "tags: [記録, 習慣]\ncover: https://example.com/cover.png\nstatus: draft\n---\n\n"
         + COMPLETE_BODY,
         encoding="utf-8",
+        newline="",
     )
     (tmp_path / SHORT).write_text(
-        "---\ntitle: ''\n---\n\n短文です。\n", encoding="utf-8"
+        "---\ntitle: ''\n---\n\n短文です。\n", encoding="utf-8", newline=""
     )
     (tmp_path / MISSING).write_text(
         "---\ntitle: 画像付きの記録例\ntags: [記録, 写真]\n---\n\n"
         + COMPLETE_BODY
         + "\n![見本](missing.png)\n",
         encoding="utf-8",
+        newline="",
     )
     return tmp_path
 
@@ -295,6 +297,7 @@ def test_checks_tolerate_bad_image_refs(sidecar: Sidecar, project: Path) -> None
         path.read_text(encoding="utf-8")
         + "\n![x](complete.md/x.png)\n![y](bad?*<>|.png)\n",
         encoding="utf-8",
+        newline="",
     )
     parsed = article.load_article(path)
     assert len(images.missing_images(images.collect_article_images(parsed))) == 3
