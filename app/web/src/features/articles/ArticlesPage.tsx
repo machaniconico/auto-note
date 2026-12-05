@@ -166,9 +166,42 @@ export function ArticlesPage() {
     };
   }, [docPath, text, dirty]);
 
-  // IME 変換中の Ctrl+S は、確定してから保存する。
-  const composing = useRef<number | null>(null);
-  const saveAfterComposition = useRef<number | null>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  // 画面全体で Ctrl+S を受け付け、IME 変換中なら確定を待つ。
+  useEffect(() => {
+    let composing: number | null = null;
+    let saveAfterComposition: number | null = null;
+
+    const onCompositionStart = () => {
+      composing = store.getState().generation;
+    };
+    const onCompositionEnd = (event: CompositionEvent) => {
+      composing = null;
+      const pending = saveAfterComposition;
+      saveAfterComposition = null;
+      const { generation, save } = store.getState();
+      if (pending !== generation) return;
+      const editor = editorRef.current;
+      void save(event.target === editor ? editor?.value : undefined);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
+      const { doc, generation, save } = store.getState();
+      if (!doc) return;
+      event.preventDefault();
+      if (composing === generation || event.isComposing) saveAfterComposition = generation;
+      else void save();
+    };
+
+    window.addEventListener("compositionstart", onCompositionStart);
+    window.addEventListener("compositionend", onCompositionEnd);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("compositionstart", onCompositionStart);
+      window.removeEventListener("compositionend", onCompositionEnd);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [store]);
 
   const run = (action: () => Promise<void>) => {
     setActionError(null);
@@ -276,7 +309,8 @@ export function ArticlesPage() {
             <div className="pane-head">
               <h2>{doc.name}</h2>
               <span className="save-state" role="status">
-                {dirty ? <span className="dirty-mark">未保存</span> : saving ? "保存中…" : "保存済み"}
+                {(dirty || saving) && <span className="dirty-mark">未保存</span>}
+                {saving ? " 保存中…" : !dirty && "保存済み"}
               </span>
             </div>
             <div className="toolbar">
@@ -308,6 +342,7 @@ export function ArticlesPage() {
               </div>
             )}
             <textarea
+              ref={editorRef}
               className="editor"
               aria-label="エディタ"
               lang="ja"
@@ -316,21 +351,6 @@ export function ArticlesPage() {
               readOnly={busy !== null}
               aria-busy={busy !== null}
               onChange={(event) => { store.getState().setText(event.target.value); }}
-              onCompositionStart={() => { composing.current = generation; }}
-              onCompositionEnd={(event) => {
-                composing.current = null;
-                if (saveAfterComposition.current === generation && store.getState().generation === generation) {
-                  saveAfterComposition.current = null;
-                  void store.getState().save(event.currentTarget.value);
-                }
-              }}
-              onKeyDown={(event) => {
-                if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
-                event.preventDefault();
-                if (store.getState().generation !== generation) return;
-                if (composing.current === generation || event.nativeEvent.isComposing) saveAfterComposition.current = generation;
-                else void store.getState().save(event.currentTarget.value);
-              }}
             />
             {historyOpen && (
               <HistoryPanel

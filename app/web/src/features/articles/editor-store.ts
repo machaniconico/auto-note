@@ -89,8 +89,10 @@ export function unreadableMessage(reason: string | null): string {
   return `この記事は読み取れません${cause ? `(${cause})` : ""}。ファイルを直接確認してください。`;
 }
 
-export function isDirty(state: Pick<EditorState, "doc" | "text" | "baseline" | "textBeingSaved">): boolean {
-  return state.doc !== null && state.text !== (state.textBeingSaved ?? state.baseline);
+export function isDirty(state: Pick<EditorState, "doc" | "text" | "baseline" | "saving" | "textBeingSaved">): boolean {
+  return state.doc !== null && (
+    state.text !== state.baseline || (state.saving && state.text !== state.textBeingSaved)
+  );
 }
 
 type Backup = "recoverable" | "unavailable" | "failed";

@@ -136,6 +136,52 @@ async function settle() {
   });
 }
 
+test("dirty-1 dirty mark stays until save succeeds", async () => {
+  const pending = deferred();
+  handlers["articles.save"] = () => pending.promise;
+  await openPage();
+  typeInto(TEXT_A + "追記");
+  expect(screen.getByText("未保存")).toBeTruthy();
+
+  ctrlS();
+  await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(1); });
+  expect(screen.getByText("未保存")).toBeTruthy();
+
+  pending.resolve({ ...ref(PATH_A, "saved"), changed: true, parseError: null });
+  await vi.waitFor(() => { expect(screen.queryByText("未保存")).toBeNull(); });
+});
+
+test.each(["conflict", "io", "sidecar_restarted"])("dirty-2 failed save keeps dirty mark (%s)", async (kind) => {
+  const pending = deferred();
+  handlers["articles.save"] = () => pending.promise;
+  await openPage();
+  typeInto(TEXT_A + "追記");
+
+  ctrlS();
+  await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(1); });
+  expect(screen.getByText("未保存")).toBeTruthy();
+
+  pending.reject(rpcError(kind));
+  expect(await screen.findByRole(kind === "conflict" ? "dialog" : "alert")).toBeTruthy();
+  expect(screen.getByText("未保存")).toBeTruthy();
+});
+
+test("ctrl-s-global ctrl+s on body saves", async () => {
+  const restored = TEXT_A + "退避した編集";
+  const autosave = { ...NO_AUTOSAVE, exists: true, sizeBytes: 20, restorable: true };
+  handlers["articles.get"] = () => ({ ...(articleGet(PATH_A) as object), autosave });
+  handlers["autosave.read"] = () => ({ ...autosave, text: restored });
+  await openPage();
+
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "はい" }));
+  await vi.waitFor(() => { expect(editor().value).toBe(restored); });
+  expect(document.activeElement).toBe(document.body);
+
+  expect(fireEvent.keyDown(document.body, { key: "s", ctrlKey: true })).toBe(false);
+  await vi.waitFor(() => { expect(screen.queryByText("未保存")).toBeNull(); });
+  expect(calls("articles.save")).toEqual([{ path: PATH_A, text: restored, baseHash: "hA" }]);
+});
+
 test("review-f1 a late save response does not retarget the next save to the previous article", async () => {
   const late = deferred();
   handlers["articles.save"] = () => late.promise;
@@ -505,7 +551,8 @@ test("review2-f4 undo stays dirty across an in-flight save and must be saved bef
   actions.setText("v1");
   const saving = actions.save();
   await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(1); });
-  expect(isDirty(store.getState())).toBe(false);
+  // SPEC §9: 未保存の表示は保存の成功まで消えない(dirty-1 と同じ契約)
+  expect(isDirty(store.getState())).toBe(true);
   actions.setText(TEXT_A);
   const switchToB = actions.requestSelect(PATH_B);
   expect(isDirty(store.getState())).toBe(true);

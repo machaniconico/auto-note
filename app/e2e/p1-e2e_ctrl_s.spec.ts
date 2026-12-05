@@ -12,6 +12,7 @@ test("e2e_ctrl_s", async ({ page, project }) => {
   await page.keyboard.press("Control+s");
 
   await expect(dirtyMark(page)).toHaveCount(0);
+  expect((await project.readFile("articles/s.md")).toString("utf8")).toBe(original + "追記");
   await expect(page.getByRole("status").filter({ hasText: "保存" })).toBeVisible();
   await expect
     .poll(async () => (await project.readFile("articles/s.md")).toString("utf8"), { timeout: 5000 })
