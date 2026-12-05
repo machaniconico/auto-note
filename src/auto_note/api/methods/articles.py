@@ -2,13 +2,16 @@ from __future__ import annotations
 
 from _thread import LockType
 from codecs import BOM_UTF8
-from os import stat_result
+from collections.abc import Callable, Iterator
+from os import scandir, stat_result
 from pathlib import Path
 from stat import S_ISREG
+from tempfile import TemporaryDirectory
 from typing import TypedDict, get_args
 
 from auto_note import article, autosave, history, scaffold, workflow
 from auto_note.inspect import inspect_file_cached
+from auto_note.paths import unique_path
 from auto_note.settings import load_settings
 
 from ..errors import ApiError, ErrorKind
@@ -58,9 +61,19 @@ class ListItem(TypedDict):
     error: dict[str, object] | None
 
 
+def _article_glob(directory: Path, pattern: str) -> Iterator[Path]:
+    # Path.glob can suppress failures opening the directory.
+    try:
+        with scandir(directory):
+            pass
+    except FileNotFoundError:
+        return
+    yield from directory.glob(pattern)
+
+
 def _list_item(
     project: Path, path: Path, info: stat_result, append_tags: bool
-) -> ListItem:
+) -> ListItem | None:
     item = ListItem(
         path=path.relative_to(project).as_posix(),
         name=path.name,
@@ -85,11 +98,17 @@ def _list_item(
     try:
         with file_errors():
             check_size(info.st_size)
-            report = inspect_file_cached(path, append_tags=append_tags)
+            try:
+                report = inspect_file_cached(path, append_tags=append_tags)
+            except FileNotFoundError:
+                return None
     except ApiError as exc:
-        if exc.kind not in {ErrorKind.ARTICLE_PARSE, ErrorKind.VALIDATION}:
+        if exc.kind is ErrorKind.IO:
+            item["error"] = {"reason": "io", "message": exc.message}
+        elif exc.kind in {ErrorKind.ARTICLE_PARSE, ErrorKind.VALIDATION}:
+            item["error"] = error_info(exc)
+        else:
             raise
-        item["error"] = error_info(exc)
         return item
 
     parsed = report.article
@@ -132,6 +151,19 @@ def _status(value: str) -> str:
     return value if value in get_args(Status) else "draft"
 
 
+def _update_article(path: Path, base_hash: str, update: Callable[[Path], None]) -> None:
+    current = read_article_file(path)
+    check_base(current, base_hash)
+    assert current is not None
+    # Run the Tk serializer on the hash-checked bytes and install its exact output.
+    with TemporaryDirectory(dir=path.parent) as staging:
+        staged = Path(staging) / path.name
+        staged.write_bytes(current.data)
+        update(staged)
+        check_size(staged.stat().st_size)
+        staged.replace(path)
+
+
 def _metadata(text: str, path: Path) -> dict[str, object]:
     parsed, error = parse_with_error(text, path)
     meta = (
@@ -162,13 +194,15 @@ def register_articles_methods(rpc: Dispatcher, lock: LockType) -> None:
             query = params.query.strip().lower()
             items: list[ListItem] = []
             total_all = 0
-            for path in directory.glob(settings.article_glob):
+            for path in _article_glob(directory, settings.article_glob):
                 if path.suffix.lower() != ".md":
                     continue
                 info = stat_if_present(path, follow_symlinks=False)
                 if info is None or not S_ISREG(info.st_mode) or is_link(info):
                     continue
                 item = _list_item(project, path, info, settings.append_tags_by_default)
+                if item is None:
+                    continue
                 total_all += 1
                 if _matches(item, params.status, query):
                     items.append(item)
@@ -200,7 +234,7 @@ def register_articles_methods(rpc: Dispatcher, lock: LockType) -> None:
                     "newline": "crlf" if current.crlf else "lf",
                     "bom": current.bom,
                     "autosave": autosave_data(
-                        project, path, article_text=text, include_text=False
+                        project, path, current=current, include_text=False
                     ),
                 }
             )
@@ -254,14 +288,36 @@ def register_articles_methods(rpc: Dispatcher, lock: LockType) -> None:
                     "unknown_template", "指定されたテンプレートがありません。"
                 )
             settings = load_settings(project)
-            path = scaffold.create_article(
-                params.title,
-                articles_dir=directory,
-                tags=settings.default_tags if params.tags is None else params.tags,
-                template=params.template,
-            )
-            if settings.default_status != "draft":
-                workflow.set_article_status(path, settings.default_status)
+            staging_parent = directory
+            while (
+                staging_parent != staging_parent.parent and not staging_parent.exists()
+            ):
+                staging_parent = staging_parent.parent
+            with TemporaryDirectory(dir=staging_parent) as staging:
+                draft = scaffold.create_article(
+                    params.title,
+                    articles_dir=Path(staging),
+                    tags=settings.default_tags if params.tags is None else params.tags,
+                    template=params.template,
+                )
+                check_size(draft.stat().st_size)
+                status_error = None
+                status = _status(settings.default_status)
+                if status != "draft":
+                    try:
+                        workflow.set_article_status(draft, status)
+                    except OSError as exc:
+                        # As in Tk, keep the draft if applying its status fails.
+                        status_error = exc
+                    check_size(draft.stat().st_size)
+
+                directory.mkdir(parents=True, exist_ok=True)
+                path = directory / draft.name
+                if path.exists():
+                    path = scaffold._next_available_path(path)
+                draft.replace(path)
+                if status_error is not None:
+                    raise status_error
             return Result(require_article_file(path).ref(project, path))
 
     @rpc.method("articles.duplicate", ArticlePathParams)
@@ -270,7 +326,11 @@ def register_articles_methods(rpc: Dispatcher, lock: LockType) -> None:
             path = article_path(project, params.path)
             current = require_article_file(path)
             article.parse_article_text(current.text, path)
-            copy = workflow.duplicate_article(path, articles_dir=path.parent)
+            with TemporaryDirectory(dir=path.parent) as staging:
+                staged = workflow.duplicate_article(path, articles_dir=Path(staging))
+                check_size(staged.stat().st_size)
+                copy = unique_path(path.parent / staged.name)
+                staged.replace(copy)
             return Result(require_article_file(copy).ref(project, copy))
 
     @rpc.method("articles.templates", Params)
@@ -288,16 +348,22 @@ def register_articles_methods(rpc: Dispatcher, lock: LockType) -> None:
     def set_status(params: SetStatusParams) -> Result:
         with lock, file_errors():
             path = article_path(project, params.path)
-            check_base(read_article_file(path), params.base_hash)
-            workflow.set_article_status(path, params.status)
+            _update_article(
+                path,
+                params.base_hash,
+                lambda staged: workflow.set_article_status(staged, params.status),
+            )
             return Result(require_article_file(path).ref(project, path))
 
     @rpc.method("articles.markPublished", MarkPublishedParams)
     def mark_published(params: MarkPublishedParams) -> Result:
         with lock, file_errors():
             path = article_path(project, params.path)
-            check_base(read_article_file(path), params.base_hash)
-            workflow.mark_article_published(path, url=params.url)
+            _update_article(
+                path,
+                params.base_hash,
+                lambda staged: workflow.mark_article_published(staged, url=params.url),
+            )
             return Result(require_article_file(path).ref(project, path))
 
     @rpc.method("articles.copyText", CopyTextParams)

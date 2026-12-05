@@ -37,12 +37,12 @@ def file_errors() -> Iterator[None]:
     except YAMLError as exc:
         raise _parse_error("yaml", str(exc)) from exc
     except ArticleError as exc:
-        reason = (
-            "frontmatter"
-            if str(exc) == "Frontmatter must be a mapping."
-            else "empty_body"
-        )
-        raise _parse_error(reason, str(exc)) from exc
+        message = str(exc)
+        if message == "Frontmatter must be a mapping.":
+            raise _parse_error("frontmatter", message) from exc
+        if message.endswith(" has no article body."):
+            raise _parse_error("empty_body", message) from exc
+        raise
     except OSError as exc:
         raise ApiError(
             ErrorKind.IO, "ファイル操作に失敗しました。", retryable=True

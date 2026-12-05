@@ -9,6 +9,7 @@ from auto_note import autosave
 
 from ..errors import ApiError, ErrorKind
 from ..paths import (
+    ArticleFile,
     article_path,
     check_size,
     file_errors,
@@ -25,10 +26,17 @@ def autosave_data(
     project: Path,
     path: Path,
     *,
-    article_text: str | None = None,
+    current: ArticleFile | None = None,
     include_text: bool = True,
 ) -> dict[str, object]:
-    info = stat_if_present(autosave.autosave_path(project, path), follow_symlinks=False)
+    try:
+        info = stat_if_present(
+            autosave.autosave_path(project, path), follow_symlinks=False
+        )
+    except OSError:
+        if include_text:
+            raise
+        info = None
     if info is None or not S_ISREG(info.st_mode):
         data: dict[str, object] = {
             "exists": False,
@@ -41,27 +49,28 @@ def autosave_data(
             data["text"] = None
         return data
 
-    article_info = stat_if_present(path)
+    try:
+        article_info = current.info if current is not None else stat_if_present(path)
+    except OSError:
+        # If the article's timestamp is unavailable, offer recovery of a nonempty copy.
+        article_info = None
     newer = article_info is None or info.st_mtime_ns > article_info.st_mtime_ns
-    restorable = False
+    restorable = newer and info.st_size > 0
     text = None
-    if include_text or (newer and info.st_size):
+    if include_text or restorable:
         try:
             with file_errors():
                 check_size(info.st_size)
                 text = autosave.read_autosave(project, path).removeprefix("\ufeff")
                 check_size(len(text.encode("utf-8")))
-                if newer and info.st_size:
-                    if article_text is None and article_info is not None:
-                        current = read_article_file(path)
-                        article_text = current.text if current is not None else None
-                    restorable = text != article_text
         except ApiError as exc:
-            if include_text or exc.kind not in {
-                ErrorKind.ARTICLE_PARSE,
-                ErrorKind.VALIDATION,
-            }:
+            if include_text:
                 raise
+            if exc.kind is not ErrorKind.IO:
+                restorable = False
+        else:
+            if restorable and article_info is not None:
+                restorable = _differs_from_article(path, text, current)
 
     data = {
         "exists": True,
@@ -73,6 +82,18 @@ def autosave_data(
     if include_text:
         data["text"] = text
     return data
+
+
+def _differs_from_article(path: Path, text: str, current: ArticleFile | None) -> bool:
+    try:
+        with file_errors():
+            if current is None:
+                current = read_article_file(path)
+            return current is None or current.text != text
+    except ApiError as exc:
+        if exc.kind in {ErrorKind.ARTICLE_PARSE, ErrorKind.VALIDATION, ErrorKind.IO}:
+            return True
+        raise
 
 
 def register_autosave_methods(rpc: Dispatcher, lock: LockType) -> None:

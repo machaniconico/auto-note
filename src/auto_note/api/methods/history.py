@@ -12,8 +12,8 @@ from auto_note import history
 from ..paths import (
     article_path,
     check_size,
-    is_link,
     file_errors,
+    is_link,
     not_found,
     require_article_file,
     stat_if_present,
@@ -43,7 +43,7 @@ class Revision:
 
 def _revisions(directory: Path, path: Path) -> list[Revision]:
     pattern = re.compile(
-        rf"\d{{8}}-\d{{6}}-({_LABELS})-{re.escape(path.stem)}(-\d+)?(?i:\.md)"
+        rf"[0-9]{{8}}-[0-9]{{6}}-({_LABELS})-{re.escape(path.stem)}(-[0-9]+)?(?i:\.md)"
     )
     if stat_if_present(directory) is None:
         return []
@@ -70,7 +70,7 @@ def _find_revision(revisions: list[Revision], revision_id: str) -> Revision:
 
 
 def _validate_id(revision_id: str) -> None:
-    if any(part in revision_id for part in ("/", "\\", "..")):
+    if "/" in revision_id or "\\" in revision_id or revision_id in {".", ".."}:
         raise validation("malformed_id", "履歴 ID にはファイル名を指定してください。")
 
 
@@ -118,6 +118,7 @@ def register_history_methods(
             previous_paths = {entry.path for entry in previous}
             if pause_before_restore is not None:
                 pause_before_restore()
+            check_size(revision.path.stat().st_size)
             history.restore_revision(project, path, revision.path)
             before_restore_id = next(
                 (
