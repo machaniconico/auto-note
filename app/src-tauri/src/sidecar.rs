@@ -179,6 +179,33 @@ mod tests {
 
     use super::*;
 
+    fn assert_plain_project_arg(project: &Path) {
+        let command = SidecarCommand::python(project, None);
+        let [_, _, flag, arg] = command.args.as_slice() else {
+            panic!("expected the Python module and project directory arguments");
+        };
+        assert_eq!(flag, "--project-dir");
+        assert_eq!(arg, project.as_os_str());
+        assert!(!arg.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn review4_sidecar_preserves_the_absolute_project_arg() {
+        let parent = tempfile::tempdir().unwrap();
+        std::fs::create_dir(parent.path().join("existing")).unwrap();
+        let project = std::path::absolute(parent.path().join("existing/..")).unwrap();
+        assert_plain_project_arg(&project);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn review4_sidecar_preserves_plain_windows_network_paths() {
+        for project in [r"Z:\auto-note", r"\\server\share\auto-note"] {
+            assert_plain_project_arg(Path::new(project));
+        }
+    }
+
     #[tokio::test]
     async fn shutdown_kills_after_grace_period() {
         let temp = tempfile::tempdir().unwrap();

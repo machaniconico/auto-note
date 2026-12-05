@@ -239,7 +239,7 @@ S9 追加テストの入力と期待値(テスト名 / 入力 / 期待値):
 | `switching article with unsaved changes asks save/discard/cancel` | 保存 = save の成功後に移動(失敗したら移動しない)、破棄 = 移動(退避は消さない)、キャンセル = 選択を元に戻す。確認の前に `autosave.write` を呼ぶ(`gui.py:5210`)。別のルートへの移動と、ウィンドウを閉じる操作でも同じ確認が出る |
 | `conflict dialog offers reload, overwrite, cancel` | kind conflict でダイアログを出す。読み込む = 自分の text を `autosave.write` してから get し直す。上書き = `details.currentHash` で再送。キャンセル = 未保存のまま。`currentHash` が null なら「ファイルが削除されています」と出す |
 | `autosave fires 2s after last input, at most every 30s` | 入力が止まって 2 秒後、入力が続く間は 30 秒ごとに `autosave.write`。未保存の変更がなければ呼ばない |
-| `restore offer appears when autosave.restorable` | get の `autosave.restorable` が true なら復元を提案する。はい = text を読み込み未保存にする。いいえ = 同じ起動中は再提案しない(`gui.py:5131`) |
+| `restore offer appears when autosave.restorable` | get の `autosave.restorable` が true なら復元を提案する。はい = text を読み込み未保存にする。いいえ = 同じ起動中は、その退避を再提案しない(`gui.py:5131`)。ただし、いいえの後に空でない退避を新たに書けたとき(または履歴の復元に成功した後に書けたとき)は、その新しい退避を次に開いたときに提案する(§16) |
 | `parse error shows banner but keeps editor usable` | `parseError` があるとバナーを出し、編集と保存はできる。`article_parse / encoding` と一覧の `unsupported_location` は読み取り不可の案内を出し、エディタを開かない |
 | `preview sanitizes html` | `<script>`、`onerror=`、`javascript:` のリンクが DOM に入らない |
 | `filters call articles.list and clear resets both` | 検索語と状態の変更で `articles.list` を呼び直し、絞り込み解除で `query: ""`、`status: "all"` に戻る |
@@ -328,3 +328,4 @@ E2E(実アプリ + 実サイドカー + 一時 project。**実行手段は tauri
 - m8: `inspect.inspect_article(check_images=)` と、既定ログの遅延作成を、変更対象として認めた(§7、§10)。
 - m2: BOM が 2 個以上あるファイルは、無変更の保存で 1 個に収束する(現状のまま。§3、§12)。
 - テストを追加: 落ちる 11 件(L08、H12、H13、M05、M06、C08、C09、C10、A11、A12、A13)、回帰固定 9 件(N01〜N08、`test_inspect_article_checks_images_by_default`)、フロント 2 件。ロック済みテストの意味は変えていない。
+- フロント(S9 レビュー 3 回目): 「いいえ」で再提案を止めるのは、断ったその退避に限る。その後に空でない退避を書けたら、次に開いたときに提案する。Tk 版はセッション中に二度と提案しないので、ここは Tk 版と違う。理由は、破棄の確認で「次に開いたときに復元できます」と案内した内容を守るため(§9)。

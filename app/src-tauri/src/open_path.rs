@@ -20,31 +20,43 @@ fn is_md(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
-/// サイドカーと opener が共有する起動時の実体パス。
-pub struct ProjectDir(PathBuf);
+/// opener の比較に使うプロジェクトのパス。
+pub struct ProjectDir {
+    path: PathBuf,
+    canonical: bool,
+}
 
 impl ProjectDir {
     pub fn at_startup(configured: &Path) -> io::Result<Self> {
         match dunce::canonicalize(configured) {
-            Ok(path) => Ok(Self(path)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                path::absolute(configured).map(Self)
-            }
+            Ok(path) => Ok(Self {
+                path,
+                canonical: true,
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self {
+                path: path::absolute(configured)?,
+                canonical: false,
+            }),
             Err(error) => Err(error),
         }
     }
 
-    pub fn as_path(&self) -> &Path {
-        &self.0
+    #[cfg(test)]
+    fn as_path(&self) -> &Path {
+        &self.path
     }
 
     pub fn resolve(&self, rel: &str) -> Result<PathBuf, RpcErrorData> {
-        resolve_project_path(&self.0, rel)
+        resolve_path(&self.path, self.canonical, rel)
     }
 }
 
 /// 起動時に確定したプロジェクトを基準に、開いてよい実体パスを返す。
 pub fn resolve_project_path(project: &Path, rel: &str) -> Result<PathBuf, RpcErrorData> {
+    resolve_path(project, true, rel)
+}
+
+fn resolve_path(project: &Path, canonical: bool, rel: &str) -> Result<PathBuf, RpcErrorData> {
     let rel_path = Path::new(rel);
     if rel.is_empty() || rel.starts_with(['/', '\\']) || rel_path.is_absolute() {
         return Err(rejected(
@@ -58,12 +70,17 @@ pub fn resolve_project_path(project: &Path, rel: &str) -> Result<PathBuf, RpcErr
         return Err(rejected("パスに使えない要素が含まれています"));
     }
 
-    let target = project
-        .join(rel_path)
-        .canonicalize()
-        .map_err(|_| RpcErrorData::new(ErrorKind::NotFound, "ファイルが見つかりません", false))?;
+    let not_found = |_| RpcErrorData::new(ErrorKind::NotFound, "ファイルが見つかりません", false);
+    let resolved_project;
+    let project = if canonical {
+        project
+    } else {
+        resolved_project = dunce::canonicalize(project).map_err(not_found)?;
+        &resolved_project
+    };
+    let target = project.join(rel_path).canonicalize().map_err(not_found)?;
 
-    // On Windows the canonical target can use a verbatim prefix even when the project passed to the sidecar does not.
+    // On Windows canonicalize and dunce can use different prefixes for the same path.
     let project_path = dunce::simplified(project);
     let Some(project) = target
         .ancestors()
@@ -136,8 +153,8 @@ mod tests {
 
     #[test]
     fn review3_startup_project_accepts_a_missing_folder() {
-        let parent = tempfile::tempdir_in(".").unwrap();
-        let configured = Path::new(parent.path().file_name().unwrap()).join("missing-project");
+        let parent = tempfile::tempdir().unwrap();
+        let configured = parent.path().join("missing-project");
         let project = ProjectDir::at_startup(&configured).unwrap();
 
         assert_eq!(
@@ -145,6 +162,26 @@ mod tests {
             std::env::current_dir().unwrap().join(&configured)
         );
         assert!(!project.as_path().exists());
+    }
+
+    #[test]
+    fn review4_m1_allows_opening_a_file_in_a_project_created_after_startup() {
+        let parent = tempfile::tempdir().unwrap();
+        fs::create_dir(parent.path().join("existing")).unwrap();
+        let configured = parent.path().join("existing/../new-project");
+        let project = ProjectDir::at_startup(&configured).unwrap();
+        assert_eq!(
+            project.resolve("articles/a.md").unwrap_err().kind,
+            ErrorKind::NotFound
+        );
+
+        let article = parent.path().join("new-project/articles/a.md");
+        fs::create_dir_all(article.parent().unwrap()).unwrap();
+        fs::write(&article, "x").unwrap();
+        assert_eq!(
+            project.resolve("articles/a.md").unwrap(),
+            article.canonicalize().unwrap()
+        );
     }
 
     #[test]

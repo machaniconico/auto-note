@@ -62,9 +62,9 @@ pub fn run() {
         .setup(|app| {
             let logs = app.path().app_data_dir()?.join("logs");
             app.manage(log::init(&logs)?);
-            let project = ProjectDir::at_startup(&project_dir()?)?;
-            let command = SidecarCommand::python(project.as_path(), Some(&logs.join("sidecar")));
-            app.manage(project);
+            let project = project_dir()?;
+            let command = SidecarCommand::python(&project, Some(&logs.join("sidecar")));
+            app.manage(ProjectDir::at_startup(&project)?);
             let handle = app.handle().clone();
             let supervisor = tauri::async_runtime::block_on(async {
                 Supervisor::start(command, Config::default(), move |event| {

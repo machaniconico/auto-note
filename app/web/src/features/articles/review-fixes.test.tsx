@@ -643,6 +643,36 @@ test.each([
   expect(store.getState().dialog?.kind).toBe("restore");
 });
 
+test.each(["failed", "zero-byte"] as const)("review4-m3 a %s backup keeps a declined restore offer hidden", async (outcome) => {
+  const path = `articles/declined-${outcome}.md`;
+  handlers["articles.list"] = () => ({ items: [listItem(path, "記事A"), listItem(PATH_B, "記事B")], total: 2, totalAll: 2 });
+  // Keep reporting the original draft as restorable so this exercises the decline state.
+  handlers["articles.get"] = (p) => p.path === path ? {
+    ...(articleGet(path, TEXT_A) as object),
+    autosave: { exists: true, sizeBytes: 5, updatedAtMs: 5000, newerThanArticle: true, restorable: true },
+  } : articleGet(String(p.path));
+  handlers["autosave.write"] = () => {
+    if (outcome === "failed") throw rpcError("io");
+    return { written: true, cleared: false, sizeBytes: 0, updatedAtMs: 5000 };
+  };
+
+  await openPage();
+  const offer = await screen.findByRole("dialog", { name: "退避した内容があります" });
+  fireEvent.click(within(offer).getByRole("button", { name: "いいえ" }));
+  const text = outcome === "failed" ? "later draft" : "";
+  typeInto(text);
+  fireEvent.click(row("記事B"));
+  const leave = await screen.findByRole("dialog", { name: "未保存の変更があります" });
+  expect(leave.textContent).toContain("復元できず");
+  expect(calls("autosave.write")).toEqual([{ path, text }]);
+  fireEvent.click(within(leave).getByRole("button", { name: "破棄" }));
+  await vi.waitFor(() => { expect(editor().value).toBe(TEXT_B); });
+
+  fireEvent.click(row("記事A"));
+  await vi.waitFor(() => { expect(editor().value).toBe(TEXT_A); });
+  expect(screen.queryByRole("dialog", { name: "退避した内容があります" })).toBeNull();
+});
+
 test("review2-fminor a nonretryable load error does not tell users to click Retry", async () => {
   handlers["articles.get"] = () => { throw rpcError("not_found"); };
   render(wrap(<ArticlesPage />));
