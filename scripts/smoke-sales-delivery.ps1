@@ -87,8 +87,8 @@ try {
     & $python -m auto_note commercial-setup --project-dir . `
       --seller-name "Demo Shop" `
       --sales-url "https://example.com/auto-note" `
-      --refund-url "https://example.com/refund" `
-      --support-contact "https://example.com/support" `
+      --refund-url "https://example.com/demo-refund" `
+      --support-contact "https://example.com/demo-support" `
       --terms-reviewed `
       --support-scope-confirmed
   }
