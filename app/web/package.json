@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run --project unit",
+    "test:acceptance": "vitest run --project acceptance"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.0.0",
