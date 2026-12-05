@@ -7,6 +7,7 @@
 //!   - `.auto-note/history/` 配下のフォルダと `.md` ファイル
 //!   - `.auto-note/dashboard.html`
 //!   - `.auto-note/reports/` 直下の `.csv` ファイル
+//!   - `.auto-note/publish-ready/` と `.auto-note/helpers/` 直下の `.html` ファイル
 
 use std::io;
 use std::path::{self, Component, Path, PathBuf};
@@ -95,13 +96,19 @@ fn resolve_path(project: &Path, canonical: bool, rel: &str) -> Result<PathBuf, R
     let allowed =
         if rel_path.starts_with(".auto-note") && !rel_path.starts_with(".auto-note/history") {
             let dashboard = Path::new(".auto-note/dashboard.html");
-            let reports = Path::new(".auto-note/reports");
+            // dir 直下の ext ファイルだけ。相対パスと実体パスの両方で確かめる(リンクで外へ出る物を除く)。
+            let direct = |dir: &str, ext: &str| {
+                let dir = Path::new(dir);
+                rel_path.parent() == Some(dir)
+                    && rel_path.extension().is_some_and(|e| e == ext)
+                    && target.parent() == Some(project.join(dir).as_path())
+                    && target.extension().is_some_and(|e| e == ext)
+            };
             target.is_file()
                 && ((rel_path == dashboard && target == project.join(dashboard))
-                    || (rel_path.parent() == Some(reports)
-                        && rel_path.extension().is_some_and(|ext| ext == "csv")
-                        && target.parent() == Some(project.join(reports).as_path())
-                        && target.extension().is_some_and(|ext| ext == "csv")))
+                    || direct(".auto-note/reports", "csv")
+                    || direct(".auto-note/publish-ready", "html")
+                    || direct(".auto-note/helpers", "html"))
         } else if target.parent() == Some(articles.as_path()) {
             target.is_file() && is_md(&target)
         } else if target.starts_with(&history) {
@@ -279,6 +286,74 @@ mod tests {
         std::os::unix::fs::symlink(other.path(), dir.path().join(".auto-note/reports")).unwrap();
         assert_eq!(
             kind(dir.path(), ".auto-note/reports/x.csv"),
+            Some(ErrorKind::Validation)
+        );
+    }
+
+    #[test]
+    fn allows_publish_ready_html() {
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join(".auto-note/publish-ready")).unwrap();
+        let rel = ".auto-note/publish-ready/a.html";
+        fs::write(root.join(rel), "<html></html>").unwrap();
+        assert_eq!(resolve_project_path(&root, rel).unwrap(), root.join(rel));
+    }
+
+    #[test]
+    fn allows_helpers_html() {
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join(".auto-note/helpers")).unwrap();
+        let rel = ".auto-note/helpers/note.html";
+        fs::write(root.join(rel), "<html></html>").unwrap();
+        assert_eq!(resolve_project_path(&root, rel).unwrap(), root.join(rel));
+    }
+
+    #[test]
+    fn rejects_nested_or_non_html_in_helper_dirs() {
+        let dir = project();
+        for helper_dir in [".auto-note/publish-ready", ".auto-note/helpers"] {
+            fs::create_dir_all(dir.path().join(helper_dir).join("sub")).unwrap();
+            for name in ["sub/x.html", "x.txt", "x.HTML", "x.html.exe", "x.js"] {
+                let rel = format!("{helper_dir}/{name}");
+                fs::write(dir.path().join(&rel), "x").unwrap();
+                assert_eq!(kind(dir.path(), &rel), Some(ErrorKind::Validation), "{rel}");
+            }
+            let directory = format!("{helper_dir}/directory.html");
+            fs::create_dir(dir.path().join(&directory)).unwrap();
+            assert_eq!(kind(dir.path(), &directory), Some(ErrorKind::Validation));
+        }
+        // 他のフォルダの html、フォルダ自体
+        fs::write(dir.path().join(".auto-note/other.html"), "x").unwrap();
+        for rel in [".auto-note/other.html", ".auto-note/helpers"] {
+            assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation), "{rel}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_helper_dirs_symlink_escape() {
+        let dir = project();
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join("x.html"), "<html></html>").unwrap();
+        for helper_dir in [".auto-note/publish-ready", ".auto-note/helpers"] {
+            std::os::unix::fs::symlink(other.path(), dir.path().join(helper_dir)).unwrap();
+            assert_eq!(
+                kind(dir.path(), &format!("{helper_dir}/x.html")),
+                Some(ErrorKind::Validation)
+            );
+        }
+        // ディレクトリ内のファイルのリンク
+        fs::remove_file(dir.path().join(".auto-note/helpers")).unwrap();
+        fs::create_dir(dir.path().join(".auto-note/helpers")).unwrap();
+        std::os::unix::fs::symlink(
+            other.path().join("x.html"),
+            dir.path().join(".auto-note/helpers/link.html"),
+        )
+        .unwrap();
+        assert_eq!(
+            kind(dir.path(), ".auto-note/helpers/link.html"),
             Some(ErrorKind::Validation)
         );
     }

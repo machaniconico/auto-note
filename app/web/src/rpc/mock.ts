@@ -28,6 +28,7 @@ interface Entry {
 const SAMPLE = "---\ntitle: サンプル記事\nstatus: draft\ntags: [メモ]\n---\n\nブラウザ開発用の偽サイドカーの記事です。\n";
 
 let files = new Map<string, Entry>();
+const importedImages = new Set<string>();
 const drafts = new Map<string, { text: string; updatedAtMs: number }>();
 let clock = 0;
 let hashSeq = 0;
@@ -44,6 +45,7 @@ function entry(text: string): Entry {
 /** 偽サイドカーの記事を初期状態に戻す(テスト用)。 */
 export function resetMockArticles({ empty = false } = {}): void {
   drafts.clear();
+  importedImages.clear();
   files = new Map(empty ? [] : [["articles/サンプル記事.md", entry(SAMPLE)]]);
 }
 resetMockArticles();
@@ -64,6 +66,7 @@ const string: Validator = (value) => typeof value === "string";
 const hash: Validator = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const oneOf = (...choices: string[]): Validator => (value) => typeof value === "string" && choices.includes(value);
 const optional = (validate: Validator): Validator => (value) => value === undefined || validate(value);
+const boolean: Validator = (value) => typeof value === "boolean";
 const integer = (min: number, max = Infinity): Validator =>
   (value) => typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
 const statuses = ["draft", "ready", "scheduled", "published"];
@@ -100,6 +103,24 @@ const schemas: Record<string, Record<string, Validator>> = {
   "history.read": revisionFields,
   "history.restore": revisionFields,
   "preview.render": textFields,
+  "quality.run": {},
+  "check.article": pathFields,
+  "check.all": {},
+  "review.article": pathFields,
+  "review.all": {},
+  "review.improvementPlan": pathFields,
+  "review.actionPlan": {},
+  "publishReady.check": { ...pathFields, helper: optional(boolean) },
+  "publishReady.list": {},
+  "publishReady.generateHelper": pathFields,
+  "publishReady.mark": hashFields,
+  "publishReady.runNext": { ...pathFields, articleFocus: optional(boolean) },
+  "publishReady.queue": {},
+  "articles.updateMeta": { ...hashFields, title: string, summary: string, tags: string, cover: string },
+  "images.check": pathFields,
+  "images.checkAll": {},
+  "images.insert": { ...pathFields, sourceAbsPath: string, altText: string, optimize: optional(boolean) },
+  "images.setCover": { ...hashFields, relativePath: string },
 };
 
 function validateParams(params: unknown, schema: Record<string, Validator>) {
@@ -279,6 +300,199 @@ function updateStatus(params: Params, status: string, publishedUrl?: string) {
   return ref(path, file);
 }
 
+
+// --- P2: チェック系。サイドカーと同じ形の結果を、記事の frontmatter と本文から簡易に作る。 ---
+type Level = "success" | "info" | "warning" | "error";
+type Check = { name: string; status: "pass" | "info" | "warn" | "fail"; message: string };
+/** サイドカーの `SUPPORTED_IMAGE_SUFFIXES`(images.py) */
+const IMAGE_SUFFIXES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"];
+const REMOTE = /^https?:\/\//i;
+
+function imageRefs(body: string): string[] {
+  return [...body.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((match) => (match[1] ?? "").trim().replace(/^["']+|["']+$/g, ""))
+    .filter(Boolean);
+}
+
+/** 記事からの相対参照を、プロジェクトからの相対パスにする。 */
+function resolveRef(path: string, value: string): string {
+  const parts: string[] = path.split("/").slice(0, -1);
+  for (const part of value.split("/")) {
+    if (part === "..") parts.pop();
+    else if (part !== "." && part !== "") parts.push(part);
+  }
+  return parts.join("/");
+}
+
+function missingImages(path: string, body: string): string[] {
+  return imageRefs(body).filter((ref) => !REMOTE.test(ref) && !importedImages.has(resolveRef(path, ref)));
+}
+
+function requireParsed(file: Entry): Entry {
+  const error = parseError(file.text);
+  if (error) fail("article_parse", error.message, { reason: error.reason });
+  return file;
+}
+
+function checked(path: string): Entry {
+  return requireParsed(find(path));
+}
+
+function reportArticles() {
+  return [...files.keys()].map((path) => [path, find(path)] as const);
+}
+
+/** Python の `Path(name).stem` / `.suffix` */
+function splitName(name: string): [string, string] {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+}
+
+/** サイドカーの `images._safe_filename` */
+function safeFilename(name: string): string {
+  const [stem, suffix] = splitName(name);
+  const safe = stem.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^-+|-+$/g, "") || "image";
+  return `${safe}${suffix.toLowerCase()}`;
+}
+
+/** サイドカーの `settings.parse_tags` */
+function parseTags(value: string): string[] {
+  const tags: string[] = [];
+  for (const item of value.replace(/#/g, ",").split(",")) {
+    const tag = item.trim().replace(/^#+/, "");
+    if (tag && !tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
+}
+
+function articleChecks(path: string, file: Entry): Check[] {
+  const parsed = parse(file.text);
+  const checks: Check[] = [
+    parsed.title === ""
+      ? { name: "article", status: "fail", message: "タイトルが空です" }
+      : { name: "article", status: "pass", message: "タイトルがあります" },
+    parsed.body.trim().length < 20
+      ? { name: "article check", status: "warn", message: "本文が短すぎます" }
+      : { name: "article check", status: "pass", message: "本文の長さは十分です" },
+  ];
+  const missing = missingImages(path, parsed.body);
+  // サイドカーでは見つからない画像は記事チェックのエラーで、公開準備を止める。
+  checks.push(missing.length
+    ? { name: "article review", status: "fail", message: `画像ファイルが見つかりません: ${missing.join(", ")}` }
+    : { name: "article review", status: "pass", message: "画像参照に問題はありません" });
+  checks.push({ name: "posting helper", status: "info", message: "投稿用ヘルパーは未生成です" });
+  checks.push(parsed.status === "draft"
+    ? { name: "mark ready", status: "warn", message: "状態が下書きです" }
+    : { name: "mark ready", status: "pass", message: "状態は公開待ち以降です" });
+  return checks;
+}
+
+const levelOf = (checks: Check[]): Level =>
+  checks.some((check) => check.status === "fail") ? "error" : checks.some((check) => check.status === "warn") ? "warning" : "success";
+
+const itemLabels = { pass: "OK", info: "INFO", warn: "WARN", fail: "NG" } as const;
+const verdicts = { success: "READY", warning: "CHECK", error: "BLOCKED", info: "READY" } as const;
+
+function checkLines(checks: Check[]): string {
+  return checks.map((check) => `[${itemLabels[check.status]}] ${check.name}: ${check.message}`).join("\n");
+}
+
+function publishReadyReport(path: string, file: Entry, helper: boolean) {
+  const checks = articleChecks(path, file);
+  const level = levelOf(checks);
+  const helperAbsPath = helper ? `${hello.projectDir}/.auto-note/publish-ready/${ref(path, file).name.replace(/\.md$/i, "")}.html` : undefined;
+  return {
+    text: `Publish ready: ${path}\nVerdict: ${verdicts[level]}\n${checkLines(checks)}\n`,
+    level,
+    verdict: verdicts[level],
+    items: checks.map((check) => ({ name: check.name, status: check.status, label: itemLabels[check.status], next: check.message })),
+    ...(helperAbsPath ? { helperAbsPath } : {}),
+  };
+}
+
+function nextAction(item: Check, path: string, status: string, scheduled: string) {
+  if (item.name === "workflow") {
+    const id = status === "scheduled" && scheduled === "" ? "focusSchedule" : status === "draft" ? "publishReady.mark" : "focusStatus";
+    return { id, params: { path } };
+  }
+  const ids: Record<string, string> = {
+    article: "articles.updateMeta", "article check": "check.article", "article review": "review.article", "mark ready": "publishReady.mark",
+  };
+  const id = ids[item.name];
+  if (id === undefined) return { id: "showReport", params: { method: "publishReady.check", path, helper: true } };
+  return { id, params: { path } };
+}
+
+function reviewOf(path: string, file: Entry) {
+  const checks = articleChecks(path, file).filter((check) => check.status === "warn" || check.status === "fail");
+  const score = 100 - checks.reduce((sum, check) => sum + (check.status === "fail" ? 30 : 10), 0);
+  const items = checks.map((check) => ({
+    category: check.name, level: check.status === "fail" ? "fix" : "check", message: check.message, action: "記事を直す", penalty: check.status === "fail" ? 30 : 10,
+  }));
+  const needsFix = items.some((item) => item.level === "fix");
+  return { path, title: parse(file.text).title || ref(path, file).name, status: parse(file.text).status, score, ready: score >= 80 && !needsFix, needsFix, items };
+}
+
+function reviewText(entries: ReturnType<typeof reviewOf>[]): string {
+  if (entries.length === 0) return "記事レビュー対象がありません。";
+  return entries.map((entry) => [
+    `Article review: ${entry.path}`,
+    `Score: ${String(entry.score)}/100 [${entry.ready ? "READY" : "NEEDS WORK"}]`,
+    `Title: ${entry.title}`,
+    ...entry.items.map((item) => `- [${item.level}] ${item.category}: ${item.message}`),
+    "",
+  ].join("\n")).join("\n");
+}
+
+function sortedReviews() {
+  const articles = reportArticles();
+  if (articles.some(([, file]) => parseError(file.text))) return [];
+  return articles.map(([path, file]) => reviewOf(path, file))
+    .sort((a, b) => Number(a.ready) - Number(b.ready) || Number(!a.needsFix) - Number(!b.needsFix) || a.score - b.score || a.title.localeCompare(b.title));
+}
+
+interface ImageRef { name: string; kind: string; detail: string; remote: boolean; ok: boolean }
+
+function imageRefsOf(path: string, file: Entry): ImageRef[] {
+  const { cover, body } = parse(file.text);
+  const name = ref(path, file).name;
+  return [...(cover ? [["cover", cover] as const] : []), ...imageRefs(body).map((value) => ["body", value] as const)]
+    .map(([kind, value]) => {
+      const remote = REMOTE.test(value);
+      const local = resolveRef(path, value);
+      return { name, kind, remote, detail: remote ? value : `${hello.projectDir}/${local}`, ok: remote || importedImages.has(local) };
+    });
+}
+
+/** サイドカーの `images.format_image_report`(画像の大きさと形式は持たないので省く) */
+function imageReport(refs: ImageRef[]) {
+  const missing = refs.filter((item) => !item.ok).length;
+  const remote = refs.filter((item) => item.remote).length;
+  const text = refs.length === 0 ? "画像参照はありません。" : [
+    `画像チェック: ${String(refs.length)}件 / 欠落 ${String(missing)}件 / 大きめ 0件 / 外部URL ${String(remote)}件`,
+    "",
+    ...refs.map((item) => `[${item.ok ? "OK" : "NG"}] ${item.name} ${item.kind}: ${item.detail}`),
+  ].join("\n");
+  return { text, level: (missing ? "warning" : "success") as Level, missing };
+}
+
+/** frontmatter の指定キーだけを入れ替える。本文は一切触らない。 */
+function setFields(text: string, fields: Record<string, string>): string {
+  const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
+  const front = (match?.[1] ?? "").split("\n").filter((line) => !Object.keys(fields).some((key) => line.startsWith(`${key}:`)));
+  const lines = Object.entries(fields).filter(([, value]) => value !== "").map(([key, value]) => `${key}: ${value}`);
+  const next = `---\n${[...lines, ...front].join("\n")}\n---\n${match ? (match[2] ?? "") : text}`;
+  checkSize(next);
+  return next;
+}
+
+function writeFields(params: Params, label: string, fields: Record<string, string>) {
+  const path = params.path as string;
+  const file = find(path);
+  checkBase(file, params.baseHash);
+  write(path, file, setFields(file.text, fields), label);
+  return file.hash;
+}
+
 const methods: Record<string, (params: Record<string, unknown>) => unknown> = {
   "system.status": () => ({ ...hello }),
 
@@ -440,6 +654,148 @@ const methods: Record<string, (params: Record<string, unknown>) => unknown> = {
     const beforeRestoreId = write(path, file, revision.text, "before-restore");
     return { ...ref(path, file), beforeRestoreId };
   },
+
+
+  "quality.run": () => {
+    const checks = reportArticles().flatMap(([path, file]) => articleChecks(path, file)).filter((check) => check.name !== "posting helper");
+    const counts = {
+      ok: checks.filter((check) => check.status === "pass").length,
+      warn: checks.filter((check) => check.status === "warn").length,
+      fail: checks.filter((check) => check.status === "fail").length,
+    };
+    return { text: `Quality checks\n${checkLines(checks)}\n`, level: levelOf(checks), counts };
+  },
+
+  "check.article": (params) => {
+    const path = params.path as string;
+    const checks = articleChecks(path, checked(path)).filter((check) => check.name === "article" || check.name === "article check");
+    return { text: `Article check: ${path}\n${checkLines(checks)}\n`, level: levelOf(checks) === "success" ? "success" : "warning", ok: levelOf(checks) === "success" };
+  },
+  "check.all": () => {
+    articleCount();
+    const reports = reportArticles().map(([path, file]) => ({ path, checks: articleChecks(path, requireParsed(file)).slice(0, 2) }));
+    const lines = reports.map(({ path, checks }) => `${path}: ${checkLines(checks).replace(/\n/g, " / ")}`);
+    const issues = reports.some(({ checks }) => checks.some((check) => check.status !== "pass"));
+    return { text: `${lines.join("\n")}\n`, level: issues ? "warning" : "success", count: files.size };
+  },
+
+  "review.article": (params) => {
+    const path = params.path as string;
+    const item = reviewOf(path, checked(path));
+    return { text: reviewText([item]), level: item.needsFix ? "warning" : "success", item };
+  },
+  "review.all": () => {
+    const items = sortedReviews();
+    return { text: reviewText(items), level: items.length === 0 ? "info" : items.some((item) => item.needsFix) ? "warning" : "success", items };
+  },
+  "review.improvementPlan": (params) => {
+    const path = params.path as string;
+    const entry = reviewOf(path, checked(path));
+    const text = `Improvement plan: ${path}\n${entry.items.map((item) => `- ${item.category}: ${item.message} -> ${item.action}`).join("\n") || "改善項目はありません。"}\n`;
+    return { text, level: entry.needsFix ? "error" : entry.items.length ? "warning" : "success", ready: entry.items.length === 0 };
+  },
+  "review.actionPlan": () => {
+    const steps = sortedReviews().flatMap((entry) => entry.items.map((item) => `- ${entry.path}: ${item.message}`));
+    return { text: `Action plan\n${steps.join("\n") || "対応が必要な項目はありません。"}\n`, level: steps.length ? "warning" : "success" };
+  },
+
+  "publishReady.check": (params) => {
+    const path = params.path as string;
+    return publishReadyReport(path, checked(path), params.helper === true);
+  },
+  "publishReady.generateHelper": (params) => {
+    const path = params.path as string;
+    return publishReadyReport(path, checked(path), true);
+  },
+  "publishReady.list": () => ({
+    items: reportArticles().filter(([, file]) => !parseError(file.text)).map(([path, file]) => {
+      const report = publishReadyReport(path, file, false);
+      return { path, title: parse(file.text).title || ref(path, file).name, verdict: report.verdict, level: report.level };
+    }),
+  }),
+  "publishReady.mark": (params) => {
+    const path = params.path as string;
+    checkBase(find(path), params.baseHash);
+    // サイドカーと同じく、NG が残る記事は書き換えず before-status の履歴も作らない。
+    const blocked = articleChecks(path, checked(path)).some((check) => check.status === "fail");
+    if (!blocked) writeFields(params, "before-status", { status: "ready" });
+    const marked = find(path);
+    const checks: Check[] = [
+      ...articleChecks(path, marked).filter((check) => check.name !== "mark ready"),
+      blocked
+        ? { name: "mark ready", status: "fail", message: "not updated because blocking issues remain" }
+        : { name: "mark ready", status: "pass", message: "status updated to ready" },
+    ];
+    const level: Level = blocked ? "error" : "success";
+    return { text: `Publish ready: ${path}\nVerdict: ${verdicts[levelOf(checks)]}\n${checkLines(checks)}\n`, level, newHash: marked.hash };
+  },
+  "publishReady.runNext": (params) => {
+    const path = params.path as string;
+    const file = checked(path);
+    const item = articleChecks(path, file).find((check) => check.status !== "pass") ?? articleChecks(path, file)[0];
+    if (params.articleFocus === true) {
+      if (reviewOf(path, file).items.length > 0) {
+        return { action: { id: "showReport", params: { method: "review.improvementPlan", path } } };
+      }
+      const { helperAbsPath } = publishReadyReport(path, file, true);
+      return { action: { id: "openHelper", params: { absPath: helperAbsPath } } };
+    }
+    const { status, scheduled } = parse(file.text);
+    return { action: nextAction(item ?? { name: "", status: "pass", message: "" }, path, status, scheduled) };
+  },
+  "publishReady.queue": () => {
+    const lines = reportArticles().map(([path, file]) => `${path}: ${publishReadyReport(path, file, false).verdict}`);
+    return { text: `Publish queue\n${lines.join("\n")}\n`, level: "warning" };
+  },
+
+  "articles.updateMeta": (params) => {
+    const title = (params.title as string).trim();
+    if (title === "") fail("validation", "タイトルを入力してください。", { reason: "empty_title" });
+    const tags = parseTags(params.tags as string);
+    const newHash = writeFields(params, "before-meta", {
+      title: JSON.stringify(title),
+      summary: params.summary as string,
+      tags: tags.length ? `[${tags.join(", ")}]` : "",
+      cover: params.cover as string,
+    });
+    return { newHash };
+  },
+
+  "images.check": (params) => {
+    const path = params.path as string;
+    return imageReport(imageRefsOf(path, checked(path)));
+  },
+  "images.checkAll": () => {
+    articleCount();
+    const report = imageReport(reportArticles().flatMap(([path, file]) => imageRefsOf(path, requireParsed(file))));
+    return { text: report.text, level: report.level };
+  },
+  "images.insert": (params) => {
+    const path = params.path as string;
+    const file = find(path);
+    // サイドカーの `_image_source` / `import_image_for_article` と同じ検査と名前の決め方。
+    const source = params.sourceAbsPath as string;
+    if (!/^(?:\/|[a-z]:[\\/]|\\\\)/i.test(source) || source.includes("\0")) {
+      fail("validation", "画像には絶対パスを指定してください。", { reason: "invalid_image_path" });
+    }
+    if (source.includes("/missing/")) fail("validation", "画像が見つかりません。", { reason: "image_not_found" });
+    const name = source.slice(Math.max(source.lastIndexOf("/"), source.lastIndexOf("\\")) + 1);
+    const [stem, suffix] = splitName(name);
+    if (!IMAGE_SUFFIXES.includes(suffix.toLowerCase())) {
+      fail("validation", "対応していない画像形式です。", { reason: "invalid_image" });
+    }
+    const assets = `${splitName(ref(path, file).name)[0]}-assets`;
+    const [safeStem, safeSuffix] = splitName(safeFilename(name));
+    let filename = `${safeStem}${safeSuffix}`;
+    for (let index = 2; importedImages.has(resolveRef(path, `${assets}/${filename}`)); index += 1) {
+      filename = `${safeStem}-${String(index)}${safeSuffix}`;
+    }
+    const relativePath = `${assets}/${filename}`;
+    importedImages.add(resolveRef(path, relativePath));
+    const alt = (params.altText as string).trim() || stem;
+    return { markdown: `![${alt}](${relativePath})`, relativePath };
+  },
+  "images.setCover": (params) => ({ newHash: writeFields(params, "before-cover", { cover: params.relativePath as string }) }),
 
   "preview.render": (params) => {
     const text = input(params.text as string);

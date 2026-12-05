@@ -1,11 +1,12 @@
 {
   "identifier": "main",
-  "description": "ファイル・フォルダは Rust のコマンド open_project_path が起動時のプロジェクトフォルダ内で開く。対象は articles 直下の .md、.auto-note/history 配下のフォルダと .md、.auto-note/dashboard.html、.auto-note/reports 直下の .csv。opener は http(s) の URL だけ。閉じる確認のあとにウィンドウを破棄するため window の destroy を許す。",
+  "description": "ファイル・フォルダは Rust のコマンド open_project_path が起動時のプロジェクトフォルダ内で開く。対象は articles 直下の .md、.auto-note/history 配下のフォルダと .md、.auto-note/dashboard.html、.auto-note/reports 直下の .csv、.auto-note/publish-ready と .auto-note/helpers 直下の .html。画像挿入のファイル選択のため dialog:allow-open だけを許す。opener は http(s) の URL だけ。閉じる確認のあとにウィンドウを破棄するため window の destroy を許す。",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-destroy",
+    "dialog:allow-open",
     {
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://*" }, { "url": "http://*" }]

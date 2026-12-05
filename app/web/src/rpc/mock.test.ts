@@ -70,6 +70,21 @@ test("the browser mock reports unreadable files as io rows and io get errors", a
   expect(await call("articles.get", { path })).toMatchObject({ path });
 });
 
+test("P2 reports preserve the sidecar result shape and error kinds for empty projects", async () => {
+  resetMockArticles({ empty: true });
+  for (const method of ["quality.run", "review.actionPlan", "publishReady.queue"]) {
+    const { text, level } = await call(method);
+    expect(typeof text).toBe("string");
+    expect(typeof level).toBe("string");
+  }
+  for (const method of ["check.all", "images.checkAll"]) {
+    await expect(call(method)).rejects.toMatchObject({ kind: "validation", details: { reason: "no_articles" } });
+  }
+  const params = { path: "articles/missing.md", baseHash: "0".repeat(64) };
+  await expect(call("publishReady.mark", params)).rejects.toMatchObject({ kind: "not_found" });
+  await expect(call("images.setCover", { ...params, relativePath: "cover.png" })).rejects.toMatchObject({ kind: "not_found" });
+});
+
 test("review2-f8 list retains io rows through both filters and validates list arguments", async () => {
   const path = "articles/サンプル記事.md";
   setMockArticleUnreadable(path, true);

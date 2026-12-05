@@ -11,6 +11,7 @@ import { StatusBar } from "./components/status-bar";
 import { Card } from "./components/ui/card";
 import { useConnection, useSidecarConnection } from "./connection";
 import { ArticlesPage } from "./features/articles/ArticlesPage";
+import { ChecksPage } from "./features/checks/ChecksPage";
 
 const home = { path: "/", label: "ホーム" } as const;
 const pages = [
@@ -69,11 +70,16 @@ const homeRoute = createRoute({
     </>
   ),
 });
+function pageFor(path: string, label: string) {
+  if (path === "/articles") return ArticlesPage;
+  if (path === "/checks") return ChecksPage;
+  return () => <Placeholder title={label} />;
+}
 const routes = pages.map(({ path, label }) =>
   createRoute({
     getParentRoute: () => root,
     path,
-    component: path === "/articles" ? ArticlesPage : () => <Placeholder title={label} />,
+    component: pageFor(path, label),
   }),
 );
 

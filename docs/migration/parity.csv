@@ -31,35 +31,35 @@ notify,global,起動時の通知表示,notify,timer,P4,,todo,UI内で完結(RPC�
 offer_autosave_restore,global,記事選択後の自動退避の復元提案,offer_autosave_restore,timer,P1,autosave.read,done,
 on_close,global,ウィンドウを閉じる,on_close,event,P1,,done,イベント: WM_DELETE_WINDOW; P1 で実装(ArticlesPage の閉じる確認)
 refresh_all,global,更新,refresh_all,button,P1,articles.list,done,ボタン+ショートカット+パレットから呼ばれる; ショートカット <F5>
-review_all_to_tab,ホーム,記事レビュー,review_all_to_tab,button,P2,review.all,todo,ボタン+パレットの両方; パレット表記: レビュー一覧
-run_check_all,ホーム,全体チェック,run_check_all,button,P2,check.all,todo,ボタン+パレットの両方; 他タブにも配置: 記事・チェック
-check_images_selected,記事,画像チェック,check_images_selected,button,P2,images.check,todo,
-check_selected,記事,選択記事チェック,check_selected,button,P2,check.article,todo,
-edit_article_metadata,記事,メタ編集,edit_article_metadata,button,P2,articles.updateMeta,todo,ボタン+パレットの両方; ボタン表記: メタ編集 / 保存
-generate_publish_ready_helper_action,記事,HTML確認,generate_publish_ready_helper_action,button,P2,publishReady.generateHelper,todo,
-improvement_plan_selected_to_tab,記事,改善プラン,improvement_plan_selected_to_tab,button,P2,review.improvementPlan,todo,ボタン+パレットの両方; 他タブにも配置: チェック
-insert_image_into_editor,記事,画像挿入,insert_image_into_editor,button,P2,images.insert,todo,
-mark_selected_publish_ready,記事,準備OK,mark_selected_publish_ready,button,P2,publishReady.mark,todo,
-on_select_publish_ready_item,記事,投稿準備一覧の選択,on_select_publish_ready_item,event,P2,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
-publish_queue_to_tab,記事,投稿キュー,publish_queue_to_tab,button,P2,publishReady.queue,todo,ボタン+パレットの両方; 他タブにも配置: ホーム・診断・ヘルプ
-publish_ready_selected_to_tab,記事,投稿準備,publish_ready_selected_to_tab,button,P2,publishReady.check,todo,ボタン+パレットの両方; ボタン表記: 投稿準備 / 詳細 / 選択投稿準備; 他タブにも配置: チェック
-refresh_publish_ready_panel_action,記事,更新,refresh_publish_ready_panel_action,button,P2,publishReady.list,todo,
-run_article_focus_next_action,記事,次を確認,run_article_focus_next_action,button,P2,publishReady.runNext,todo,
-run_selected_publish_ready_action,記事,次を実行,run_selected_publish_ready_action,button,P2,publishReady.runNext,todo,
-_set_check_text,チェック,クリア,_set_check_text,button,P2,,todo,UI内で完結(RPC不要の見込み)
-check_images_all,チェック,画像チェック,check_images_all,button,P2,images.checkAll,todo,ボタン+パレットの両方
-check_selected_to_tab,チェック,選択記事チェック,check_selected_to_tab,button,P2,check.article,todo,
-improvement_plan_selected_review_to_tab,チェック,改善プラン,improvement_plan_selected_review_to_tab,button,P2,review.improvementPlan,todo,
-mark_selected_review_ready,チェック,準備OKにする,mark_selected_review_ready,button,P2,publishReady.mark,todo,
-on_select_review_detail,チェック,レビュー詳細一覧の選択,on_select_review_detail,event,P2,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
-on_select_review_item,チェック,レビュー一覧の選択,on_select_review_item,event,P2,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
-open_selected_review_article_editor,チェック,本文を編集,open_selected_review_article_editor,button,P2,,todo,ボタン表記: 本文を編集 / 記事を編集; UI内で完結(RPC不要の見込み)
-publish_ready_selected_review_to_tab,チェック,投稿準備,publish_ready_selected_review_to_tab,button,P2,publishReady.check,todo,
-refresh_review_panel_action,チェック,レビュー更新,refresh_review_panel_action,button,P2,review.all,todo,
-review_selected_from_review_panel,チェック,選択レビュー,review_selected_from_review_panel,button,P2,review.article,todo,
-run_action_plan_to_check_tab,チェック,アクションプラン,run_action_plan_to_check_tab,button,P2,review.actionPlan,todo,
-run_quality_to_tab,診断,品質チェック,run_quality_to_tab,button,P2,quality.run,todo,ボタン+パレットの両方
-review_selected_to_tab,global,選択レビュー,review_selected_to_tab,palette,P2,review.article,todo,
+review_all_to_tab,ホーム,記事レビュー,review_all_to_tab,button,P2,review.all,done,ボタン+パレットの両方; パレット表記: レビュー一覧
+run_check_all,ホーム,全体チェック,run_check_all,button,P2,check.all,done,ボタン+パレットの両方; 他タブにも配置: 記事・チェック
+check_images_selected,記事,画像チェック,check_images_selected,button,P2,images.check,done,
+check_selected,記事,選択記事チェック,check_selected,button,P2,check.article,done,
+edit_article_metadata,記事,メタ編集,edit_article_metadata,button,P2,articles.updateMeta,done,ボタン+パレットの両方; ボタン表記: メタ編集 / 保存
+generate_publish_ready_helper_action,記事,HTML確認,generate_publish_ready_helper_action,button,P2,publishReady.generateHelper,done,
+improvement_plan_selected_to_tab,記事,改善プラン,improvement_plan_selected_to_tab,button,P2,review.improvementPlan,done,ボタン+パレットの両方; 他タブにも配置: チェック
+insert_image_into_editor,記事,画像挿入,insert_image_into_editor,button,P2,images.insert,done,
+mark_selected_publish_ready,記事,準備OK,mark_selected_publish_ready,button,P2,publishReady.mark,done,
+on_select_publish_ready_item,記事,投稿準備一覧の選択,on_select_publish_ready_item,event,P2,,done,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+publish_queue_to_tab,記事,投稿キュー,publish_queue_to_tab,button,P2,publishReady.queue,done,ボタン+パレットの両方; 他タブにも配置: ホーム・診断・ヘルプ
+publish_ready_selected_to_tab,記事,投稿準備,publish_ready_selected_to_tab,button,P2,publishReady.check,done,ボタン+パレットの両方; ボタン表記: 投稿準備 / 詳細 / 選択投稿準備; 他タブにも配置: チェック
+refresh_publish_ready_panel_action,記事,更新,refresh_publish_ready_panel_action,button,P2,publishReady.list,done,
+run_article_focus_next_action,記事,次を確認,run_article_focus_next_action,button,P2,publishReady.runNext,done,
+run_selected_publish_ready_action,記事,次を実行,run_selected_publish_ready_action,button,P2,publishReady.runNext,done,
+_set_check_text,チェック,クリア,_set_check_text,button,P2,,done,UI内で完結(RPC不要の見込み)
+check_images_all,チェック,画像チェック,check_images_all,button,P2,images.checkAll,done,ボタン+パレットの両方
+check_selected_to_tab,チェック,選択記事チェック,check_selected_to_tab,button,P2,check.article,done,
+improvement_plan_selected_review_to_tab,チェック,改善プラン,improvement_plan_selected_review_to_tab,button,P2,review.improvementPlan,done,
+mark_selected_review_ready,チェック,準備OKにする,mark_selected_review_ready,button,P2,publishReady.mark,done,
+on_select_review_detail,チェック,レビュー詳細一覧の選択,on_select_review_detail,event,P2,,done,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+on_select_review_item,チェック,レビュー一覧の選択,on_select_review_item,event,P2,,done,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+open_selected_review_article_editor,チェック,本文を編集,open_selected_review_article_editor,button,P2,,done,ボタン表記: 本文を編集 / 記事を編集; UI内で完結(RPC不要の見込み)
+publish_ready_selected_review_to_tab,チェック,投稿準備,publish_ready_selected_review_to_tab,button,P2,publishReady.check,done,
+refresh_review_panel_action,チェック,レビュー更新,refresh_review_panel_action,button,P2,review.all,done,
+review_selected_from_review_panel,チェック,選択レビュー,review_selected_from_review_panel,button,P2,review.article,done,
+run_action_plan_to_check_tab,チェック,アクションプラン,run_action_plan_to_check_tab,button,P2,review.actionPlan,done,
+run_quality_to_tab,診断,品質チェック,run_quality_to_tab,button,P2,quality.run,done,ボタン+パレットの両方
+review_selected_to_tab,global,選択レビュー,review_selected_to_tab,palette,P2,review.article,done,チェック画面の「選択レビュー」ボタンで提供。パレットへの登録は P4
 cancel_scheduled_auto_publish,ホーム,予約公開を中止,cancel_scheduled_auto_publish,button,P3,publish.cancelScheduled,todo,ボタン+パレットの両方
 export_published_history_action,ホーム,公開実績CSV,export_published_history_action,button,P3,publish.exportHistory,todo,ボタン+パレットの両方
 show_published_history_action,ホーム,公開実績,show_published_history_action,button,P3,publish.history,todo,ボタン+パレットの両方

@@ -81,3 +81,28 @@ class RevisionParams(ArticlePathParams):
 
 class PauseParams(Params):
     point: Literal["history.restore"]
+
+
+class PublishReadyCheckParams(ArticlePathParams):
+    helper: bool = False
+
+
+class PublishReadyNextParams(ArticlePathParams):
+    article_focus: bool = Field(default=False, alias="articleFocus")
+
+
+class UpdateMetaParams(ArticleHashParams):
+    title: str
+    summary: str
+    tags: str
+    cover: str
+
+
+class InsertImageParams(ArticlePathParams):
+    source_abs_path: str = Field(alias="sourceAbsPath")
+    alt_text: str = Field(alias="altText")
+    optimize: bool = False
+
+
+class SetCoverParams(ArticleHashParams):
+    relative_path: str = Field(alias="relativePath")

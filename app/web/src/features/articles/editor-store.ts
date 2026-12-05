@@ -65,7 +65,38 @@ export interface EditorActions {
   confirmHistoryRestore: (saveFirst: boolean) => Promise<void>;
   dismiss: () => void;
   retryLoad: () => Promise<void>;
+  /** 外から記事ファイルを書き換えた後の読み直し。未保存の編集があれば何もせず false を返す。 */
+  reloadAfterWrite: (path: string) => Promise<boolean>;
+  /** 編集中の内容を自動退避に残したうえで、ディスクの内容を読み直す。 */
+  reloadCurrent: () => Promise<void>;
+  /**
+   * 記事に結びついた操作を直列キューで走らせる。走る時点で `owner` の記事・世代でなければ走らせず null を返す。
+   * 結果には操作を終えた時点の記事・世代を添える(操作の中で読み直すと世代が進む)。
+   */
+  runForArticle: <T>(owner: ArticleOwner, command: (start: ArticleStart) => Promise<T> | T) => Promise<{ value: T; owner: ArticleOwner } | null>;
 }
+
+/** 記事に結びついた結果の持ち主。記事の切り替えや読み直しで世代が進む。 */
+export interface ArticleOwner {
+  articleIdentity: string | null;
+  generation: number;
+}
+
+/** `runForArticle` の操作が走り始めた時点の記事。キューの中なので保存は走っていない。 */
+export interface ArticleStart {
+  doc: OpenDoc;
+  /** 保存済みの本文(`doc.hash` と同じ版) */
+  baseline: string;
+  dirty: boolean;
+  /** 未保存の編集がなければ記事を読み直して true。あれば何もせず false。 */
+  reloadIfClean: () => Promise<boolean>;
+}
+
+export const ownerOf = (state: Pick<EditorState, "current" | "generation">): ArticleOwner =>
+  ({ articleIdentity: state.current, generation: state.generation });
+
+export const sameOwner = (a: ArticleOwner, b: ArticleOwner) =>
+  a.articleIdentity === b.articleIdentity && a.generation === b.generation;
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
 
@@ -507,6 +538,40 @@ export function createEditorStore(queryClient: QueryClient) {
           if (failed && get().loadFailed === failed) await load(failed);
         });
       },
+
+      reloadAfterWrite: (path) => {
+        const owner = identity();
+        return enqueue(async (start) => {
+          if (!matches(owner) || start.doc?.path !== path || start.dirty) return false;
+          await load({ path, error: null });
+          void refreshList();
+          return true;
+        });
+      },
+
+      reloadCurrent: () => {
+        const owner = identity();
+        return enqueue(async (start) => {
+          if (matches(owner)) await reload(start);
+        });
+      },
+
+      runForArticle: (owner, command) => enqueue(async (start) => {
+        const { doc } = start;
+        if (!matches(owner) || !doc) return null;
+        const value = await command({
+          doc,
+          baseline: get().baseline,
+          dirty: start.dirty,
+          reloadIfClean: async () => {
+            if (!matches(start) || isDirty(get())) return false;
+            await load({ path: doc.path, error: null });
+            void refreshList();
+            return true;
+          },
+        });
+        return { value, owner: identity() };
+      }),
 
       dismiss: () => {
         if (answer) decide("cancel");

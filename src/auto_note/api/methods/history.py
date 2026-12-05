@@ -22,7 +22,7 @@ from ..paths import (
 from ..rpc import Dispatcher, Result
 from ..schemas import ListHistoryParams, RevisionParams
 
-_LABELS = "save|before-restore|before-meta|before-cover|before-image-insert"
+_LABELS = "save|before-restore|before-meta|before-status|before-cover|before-image-insert"
 
 
 @dataclass(frozen=True)

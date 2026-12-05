@@ -9,10 +9,12 @@ import { openPath } from "@/lib/opener";
 import { cn } from "@/lib/utils";
 import { rpc } from "@/rpc/client";
 import { toRpcError, type RpcError } from "@/rpc/error";
+import { ArticleCheckTools } from "@/features/checks/ArticleCheckTools";
 import { Dialog } from "./Dialog";
 import { createEditorStore, isDirty } from "./editor-store";
 import { ErrorNotice } from "./ErrorNotice";
 import { HistoryPanel } from "./HistoryPanel";
+import { takeOpenRequest } from "./open-request";
 import { Preview } from "./Preview";
 import { STATUS_LABELS, type ArticleRef, type ListResult, type PreviewResult, type StatusFilter } from "./types";
 
@@ -170,6 +172,11 @@ export function ArticlesPage() {
   }, [docPath, text, dirty]);
 
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  // チェック画面から「本文を編集」で来たときは、その記事を開く。
+  useEffect(() => {
+    const requested = takeOpenRequest();
+    if (requested) void store.getState().requestSelect(requested);
+  }, [store]);
   // 画面全体で Ctrl+S を受け付け、IME 変換中なら確定を待つ。
   useEffect(() => {
     let composing: number | null = null;
@@ -380,6 +387,7 @@ export function ArticlesPage() {
               </Button>
               {autosaveFailed && <span className="toolbar-warn">自動退避に失敗しました</span>}
             </div>
+            <ArticleCheckTools store={store} editorRef={editorRef} />
             {doc.parseError && (
               <div role="alert" className="notice notice-warn">
                 <p>frontmatter を解釈できません({doc.parseError.message})。本文の編集と保存はできます。</p>

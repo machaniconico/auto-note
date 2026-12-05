@@ -9,7 +9,7 @@
 - 書き込みを伴うメソッドは P1 と同じ規則に従う。対象は `publishReady.mark`、`publishReady.generateHelper`、`articles.updateMeta`、`images.insert`、`images.setCover`。規則は次の 5 つ。
   - `lock` を取る。
   - `baseHash` で衝突を検出する。対象は記事ファイルを書き換えるメソッドだけ。
-  - 4 MiB の上限を書く前に確かめる。
+  - 4 MiB の上限を書く前に確かめる。対象は記事ファイル(テキスト)の書き込みだけで、`images.insert` がコピーする画像には上限をかけない(Tk 版と同じ。スマホの写真は 4 MiB を超えることが多い)。
   - 書く前に履歴リビジョンを作る。ラベルは Tk 版と同じで、`before-meta` と `before-cover` を使う。`mark` も `set_article_status` で書き換えるので、`before-status` で作る。
   - リンク経由の読み書きを拒否する(P1 の `articles_directory` と P03 / L05 に合わせる)。
 - ブラウザを開く処理(`open_helper`)は P2 に含めない。`runNext` が「ヘルパーを開く」を返したら、画面側が `openPath` で開く(Rust の許可範囲に `.auto-note/publish-ready/*.html` と `.auto-note/helpers/*.html` を足す)。
@@ -43,7 +43,10 @@ params はすべて `extra="forbid"`、`strict=True`。`path` は P1 と同じ�
 - `level` は `"success" | "info" | "warning" | "error"`。gui.py の `*_notify_level` を切り出した関数で決める。
 - 記事がない場合の `ArticleError` は、P1 と同じく `validation/no_articles` にする。`check.all` と `images.checkAll` で Tk 版がポップアップを出す場面がこれにあたる。
 - `images.insert` はエディタに挿入しない。返した `markdown` を画面側がカーソル位置に入れ、エディタを未保存の状態にする(Tk 版と同じ)。
-- `images.insert` の `sourceAbsPath` は、ユーザーがファイル選択で選んだ任意の場所でよい。読むだけで、書き込み先はプロジェクト内(`import_image_for_article` が決める場所)に限る。画像でないファイルや存在しないファイルは validation にする。
+- `images.insert` の `sourceAbsPath` は、ユーザーがファイル選択で選んだ任意の場所でよい。親フォルダがリンクやジャンクションでも構わない(読むだけなので)。書き込み先はプロジェクト内(`import_image_for_article` が決める場所)に限り、書き込み先側のリンクは拒否する。画像でないファイルや存在しないファイルは validation にする。
+- `publishReady.check {helper:true}` と `generateHelper` でヘルパーの書き込みに失敗した場合は、Tk 版と同じく RPC エラーにせず、レポートの「投稿ヘルパー」項目を NG にして返す。
+- `publishReady.runNext` は Tk 版の `run_selected_publish_ready_action` と同じ分岐を返す。ヘルパーを開く(`openHelper`)のは Tk 版が `open_helper()` を呼ぶ場面だけで、Tk 版がレポートを表示する場面は `showReport` を返す。
+- 読み取り専用のチェック(inspect・images・review・quality)は、画像参照の存在確認で `OSError`(`NotADirectoryError`、Windows の不正な文字による WinError 123 など)が出ても io エラーにせず、Tk 版と同じく「画像が見つからない」として扱う。
 
 ## 3. 受け入れ基準(テスト名に 1 対 1 で対応させる)
 
@@ -81,7 +84,11 @@ params はすべて `extra="forbid"`、`strict=True`。`path` は P1 と同じ�
 - `test_images_insert_rejects_non_image_and_missing`
 - `test_set_cover_creates_revision`: 履歴 `before-cover` が 1 件増え、cover が設定される。古い baseHash なら conflict になる。
 - `test_p2_write_methods_reject_symlinks`: 書き込み系の 5 メソッドについて、記事ファイルがリンクの場合と `.auto-note` がリンクの場合に `validation/symlink` を返し、外部に何も書かない。
-- `test_p2_write_methods_size_limit`: 書いた結果が 4 MiB を超える場合は `too_large` になり、何も書かない。
+- `test_p2_write_methods_size_limit`: 記事ファイルを書き換えるメソッド(`updateMeta`、`mark`、`setCover`)で、書いた結果が 4 MiB を超える場合は `too_large` になり、何も書かない。
+- `test_images_insert_large_image_allowed`: 5 MiB の画像を optimize なしで挿入できる。
+- `test_checks_tolerate_bad_image_refs`: 本文に `![x](a.md/x.png)` を持つ記事があっても、`check.article`、`check.all`、`quality.run`、`images.checkAll`、`review.all` が成功し、text が Tk 版の関数を直接呼んだ結果と一致する。
+- `test_generate_helper_failure_reported_as_ng`: ヘルパーの書き込み先が書けない場合に、RPC エラーにならず「投稿ヘルパー」項目が NG になる。
+- `test_text_parity_respects_settings`: `append_tags_by_default=False` と既定以外の `article_glob` の設定で、text の一致を確かめる。
 
 ### 共通
 
@@ -101,7 +108,11 @@ params はすべて `extra="forbid"`、`strict=True`。`path` は P1 と同じ�
   - `image insert puts markdown at cursor and marks dirty`
   - `publish ready next action dispatches`: `runNext` の各 id ごとに画面の動作が決まる。ヘルパーを開く場合は `openPath` を呼ぶ。
   - `conflict on meta edit shows reload guidance`
-- mock.ts に P2 の全メソッドを足す。検査の内容はサイドカーと同じにする。
+- mock.ts に P2 の全メソッドを足す。mock が本物と合わせるのは **params の検査、result の形、エラーの kind / reason** だけにする。レポートの文言や判定(NG かどうか)まで本物と一致させることは求めない。mock はブラウザでの開発と単体テスト用で、本物との一致は下の E2E で確かめる。
+- E2E(`app/e2e/p2-*.spec.ts`、本物のサイドカー)を 3 本足す。
+  - `e2e_p2_check_article_text`: 記事画面の「選択記事チェック」で表示された text が、同じ記事に対する Tk 版の関数の戻り値と一致する。期待値は、テストの中でサイドカーと同じ Python から直接取る。
+  - `e2e_p2_meta_edit_roundtrip`: メタ編集でタイトルと複数行の要約とタグを変えると、ディスク上の frontmatter が更新され、本文が変わらず、履歴に `before-meta` が 1 件増える。
+  - `e2e_p2_mark_blocked`: 予約日時のない `scheduled` の記事で「公開準備OKにする」を押すと、ファイルが変わらず、NG のレポートが表示される。
 
 ## 4. やらないこと
 

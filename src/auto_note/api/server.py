@@ -17,6 +17,7 @@ from .jobs import JobManager
 from .logging_setup import configure_logging
 from .methods.articles import register_articles_methods
 from .methods.autosave import register_autosave_methods
+from .methods.checks import register_checks_methods
 from .methods.history import register_history_methods
 from .methods.preview import register_preview_methods
 from .methods.system import register_system_methods, register_test_methods
@@ -75,6 +76,7 @@ def _serve(
         register_test_methods(rpc, send) if enable_test_methods else None
     )
     register_articles_methods(rpc, lock)
+    register_checks_methods(rpc, lock)
     register_autosave_methods(rpc, lock)
     register_history_methods(rpc, lock, pause_before_restore)
     register_preview_methods(rpc)

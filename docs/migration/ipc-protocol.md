@@ -101,6 +101,36 @@ error = {"code": <int>, "message": "<日本語>", "data": {
 - `articles.exportCsv` は `.auto-note/reports/` に記事一覧 CSV を出力する。`articles.dashboard` は `.auto-note/dashboard.html` と `.auto-note/helpers/` の補助ページを生成し、`count` に対象記事数を返す。ブラウザで開く処理はフロントエンドが行う。
 - 両メソッドの `relPath` はプロジェクトからの相対パスで、区切りは `/`。対象の記事がない場合は `validation` と `details.reason: "no_articles"` を返す。
 
+### P2
+
+詳細は [P2 SPEC](p2-spec.md) を参照。params の型は厳密に検証し、余分なキーは拒否する。`path` は P1 と同じく `articles/` 直下の `.md` を指定する。
+
+| method | params | result |
+|---|---|---|
+| `quality.run` | `{}` | `{text, level, counts: {ok, warn, fail}}` |
+| `check.article` | `{path}` | `{text, level, ok}` |
+| `check.all` | `{}` | `{text, level, count}` |
+| `review.article` | `{path}` | `{text, level, item: ReviewRow}` |
+| `review.all` | `{}` | `{text, level, items: [ReviewRow]}` |
+| `review.improvementPlan` | `{path}` | `{text, level, ready}` |
+| `review.actionPlan` | `{}` | `{text, level}` |
+| `publishReady.check` | `{path, helper?: bool = false}` | `{text, level, verdict, items: [{name, status, label, next}], helperAbsPath?}` |
+| `publishReady.list` | `{}` | `{items: [{path, title, verdict, level}]}` |
+| `publishReady.generateHelper` | `{path}` | `publishReady.check` と同じ。`helperAbsPath` は必須 |
+| `publishReady.mark` | `{path, baseHash}` | `{text, level, newHash}` |
+| `publishReady.runNext` | `{path}` | `{action: {id, params}}` |
+| `publishReady.queue` | `{}` | `{text, level}` |
+| `articles.updateMeta` | `{path, baseHash, title, summary, tags: string, cover}` | `{newHash}` |
+| `images.check` | `{path}` | `{text, level, missing}`。`missing` は欠落件数 |
+| `images.checkAll` | `{}` | `{text, level}` |
+| `images.insert` | `{path, sourceAbsPath, altText, optimize?: bool}` | `{markdown, relativePath}` |
+| `images.setCover` | `{path, baseHash, relativePath}` | `{newHash}` |
+
+- `level` は `success` / `info` / `warning` / `error`。`ReviewRow` は `{path, title, status, score, ready, needsFix, items: [{category, level, message, action, penalty}]}`。
+- `runNext` は最初の要確認項目から操作を決める。`id` は `articles.updateMeta` / `check.article` / `review.article` / `focusSchedule` / `focusStatus` / `publishReady.mark` / `publishReady.generateHelper` の場合に `params: {path}` を返す。未知の項目では `publishReady.check` と `params: {path, helper: true}` を返す。編集や状態更新に必要な値は画面側で揃える。`openHelper` の場合は `params: {absPath}` を返し、画面側が `openPath` を呼ぶ。ヘルパーの出力先は `.auto-note/publish-ready/`。
+- `check.all` と `images.checkAll` は対象が空なら `validation/no_articles`。`review.all` は空の `items` と `記事レビュー対象がありません。` を返し、`publishReady.list` は空の `items` を返す。
+- 記事を変更する操作は `baseHash` で競合を検出し、変更前に履歴を作る。P2 で追加する履歴ラベルは `before-status`。書き込み結果が 4 MiB を超える場合は `validation/too_large` を返す。
+
 ## 5. Rust 側の責務
 - 起動したらすぐ `system.hello` を送る。`protocolVersion` が 1 でなければサイドカーを止め、起動エラーを UI に出す。
 - 5 秒ごとに `system.ping` を送る(各 3 秒でタイムアウト)。3 回続けて失敗したら kill して再起動する。
