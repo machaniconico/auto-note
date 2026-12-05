@@ -5701,18 +5701,22 @@ class AutoNoteApp(tk.Tk):
             self.destroy()
 
     def destroy(self) -> None:
-        super().destroy()
-        # Tk keeps every pending after()/after_idle() callback (untracked lambdas,
-        # after(0) hand-backs, ones queued by <Destroy> handlers) alive past
-        # destroy, and they fire later as 'invalid command name ... ("after"
-        # script)'. Cancel what is left once teardown is complete. Raw Tcl cancel,
-        # not after_cancel(): Tkinter's wrapper would delete a Tcl command that
-        # widget teardown has already removed.
         try:
-            for job in self.tk.splitlist(self.tk.call("after", "info")):
-                self.tk.call("after", "cancel", job)
-        except tk.TclError:
-            pass  # interpreter already gone: nothing can fire
+            super().destroy()
+        finally:
+            # Tk keeps every pending after()/after_idle() callback (untracked
+            # lambdas, after(0) hand-backs, ones queued by <Destroy> handlers)
+            # alive past destroy, and they fire later as 'invalid command name
+            # ... ("after" script)'. Cancel what is left even when teardown
+            # raises (e.g. a child still lists a Tcl command that a parent-side
+            # after_cancel already deleted); that TclError still propagates as
+            # in plain Tkinter. Raw Tcl cancel, not after_cancel(): Tkinter's
+            # wrapper would delete a Tcl command teardown has already removed.
+            try:
+                for job in self.tk.splitlist(self.tk.call("after", "info")):
+                    self.tk.call("after", "cancel", job)
+            except tk.TclError:
+                pass  # interpreter already gone: nothing can fire
 
     def open_helper(self) -> None:
         article = self.selected_or_warn(auto_select=True)

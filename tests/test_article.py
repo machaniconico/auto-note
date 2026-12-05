@@ -10128,7 +10128,11 @@ class GuiTestCase(unittest.TestCase):
 
         super().setUp()
         sys.stderr.write(f"\n[gui-test] {self.id()}\n")
-        faulthandler.dump_traceback_later(GUI_TEST_TIMEOUT_SECONDS, exit=True)
+        # sys.__stderr__, not sys.stderr: under `unittest -b` sys.stderr is a
+        # StringIO without fileno(), which faulthandler requires.
+        faulthandler.dump_traceback_later(
+            GUI_TEST_TIMEOUT_SECONDS, exit=True, file=sys.__stderr__
+        )
         self.addCleanup(faulthandler.cancel_dump_traceback_later)
 
 
@@ -10735,6 +10739,72 @@ class DestroyCleansPendingAfterTests(GuiTestCase):
             app.bind("<Destroy>", lambda e: app.after_idle(lambda: None))
             app.destroy()
             self.assertEqual(app.tk.splitlist(app.tk.call("after", "info")), ())
+
+    @staticmethod
+    def _schedule_then_cancel_child_job_from_parent(root) -> None:
+        # Parent-side after_cancel deletes the Tcl command but leaves its name in
+        # the child's _tclCommands, so the child's teardown raises TclError.
+        import tkinter as tk
+
+        child = tk.Frame(root)
+        child.after_idle(lambda: None)
+        root.after_cancel(child.after(60000, lambda: None))
+
+    @staticmethod
+    def _destroy_raised(root) -> bool:
+        import tkinter as tk
+
+        try:
+            root.destroy()
+        except tk.TclError:
+            return True
+        return False
+
+    def test_destroy_cancels_pending_after_even_when_teardown_raises(self) -> None:
+        import contextlib
+        import tkinter as tk
+
+        try:
+            plain = tk.Tk()
+        except tk.TclError:
+            self.skipTest("no Tk display available")
+        try:
+            plain.withdraw()
+            self._schedule_then_cancel_child_job_from_parent(plain)
+            expected_raise = self._destroy_raised(plain)
+        finally:
+            with contextlib.suppress(tk.TclError):
+                for job in plain.tk.splitlist(plain.tk.call("after", "info")):
+                    plain.tk.call("after", "cancel", job)
+                plain.destroy()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._make_app(Path(tmp))
+            try:
+                self._schedule_then_cancel_child_job_from_parent(app)
+                self.assertEqual(self._destroy_raised(app), expected_raise)
+                self.assertEqual(app.tk.splitlist(app.tk.call("after", "info")), ())
+            finally:
+                with contextlib.suppress(tk.TclError):
+                    app.destroy()
+
+    def test_gui_test_timeout_works_under_unittest_buffer_flag(self) -> None:
+        # faulthandler needs a real fd; under -b sys.stderr is a StringIO.
+        import subprocess
+        import sys
+
+        proc = subprocess.run(
+            [
+                sys.executable, "-m", "unittest", "discover", "-b", "-s", "tests",
+                "-k", "test_destroy_with_child_widget_after_idle_does_not_raise",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=GUI_TEST_TIMEOUT_SECONDS,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertIn("Ran 1 test", proc.stderr)
 
 
 class DueScheduledArticlesTests(unittest.TestCase):
