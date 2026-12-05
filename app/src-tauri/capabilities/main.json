@@ -1,5 +1,17 @@
 {
   "identifier": "main",
+  "description": "opener のスコープは静的な glob でしか書けず、実行時のプロジェクトフォルダには絞れない。記事(articles 直下の .md)と履歴フォルダ(.auto-note/history 配下)の形、http(s) の URL に限る。",
   "windows": ["main"],
-  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [{ "path": "**/articles/*.md" }, { "path": "**/.auto-note/history/**" }]
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://*" }, { "url": "http://*" }]
+    }
+  ]
 }

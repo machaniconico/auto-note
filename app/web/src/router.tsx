@@ -10,6 +10,7 @@ import { Appearance } from "./components/appearance";
 import { StatusBar } from "./components/status-bar";
 import { Card } from "./components/ui/card";
 import { useConnection, useSidecarConnection } from "./connection";
+import { ArticlesPage } from "./features/articles/ArticlesPage";
 
 const home = { path: "/", label: "ホーム" } as const;
 const pages = [
@@ -72,7 +73,7 @@ const routes = pages.map(({ path, label }) =>
   createRoute({
     getParentRoute: () => root,
     path,
-    component: () => <Placeholder title={label} />,
+    component: path === "/articles" ? ArticlesPage : () => <Placeholder title={label} />,
   }),
 );
 

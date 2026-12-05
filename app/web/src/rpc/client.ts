@@ -25,7 +25,7 @@ export async function rpc<T>(method: string, params: RpcParams = {}): Promise<T>
     if (isTauri()) {
       return await invoke<T>("rpc", { method, params });
     }
-    return (await mockRpc(method)) as T;
+    return (await mockRpc(method, params)) as T;
   } catch (error) {
     throw toRpcError(error);
   }

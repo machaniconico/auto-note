@@ -13,7 +13,7 @@ required-features = ["desktop"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-single-instance", "dep:tracing-appender", "dep:tracing-subscriber"]
+desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-single-instance", "dep:tracing-appender", "dep:tracing-subscriber"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
 
 [build-dependencies]
@@ -23,6 +23,7 @@ tauri-build = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", optional = true , features = [] }
+tauri-plugin-opener = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"

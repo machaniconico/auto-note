@@ -8,7 +8,9 @@ const hello: Hello = {
   projectDir: "/mock/auto-note",
 };
 
-export function mockRpc(method: string): Promise<unknown> {
+// params は偽サイドカーを拡張するときのために受け取る(現状の method は params を使わない)。
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function mockRpc(method: string, _params: Record<string, unknown> = {}): Promise<unknown> {
   if (method === "system.status") {
     return Promise.resolve({ ...hello });
   }
