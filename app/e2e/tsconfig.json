@@ -1,0 +1,13 @@
+{
+  "extends": "../web/tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "paths": {
+      "@playwright/test": ["../web/node_modules/@playwright/test"],
+      "vite": ["../web/node_modules/vite/dist/node/index"]
+    },
+    "types": ["node"],
+    "typeRoots": ["../web/node_modules/@types"]
+  },
+  "include": ["*.ts", "*.mjs"]
+}
