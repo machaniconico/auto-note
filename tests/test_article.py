@@ -10705,6 +10705,38 @@ class BrowserPostActionTests(GuiTestCase):
                 app.destroy()
 
 
+class DestroyCleansPendingAfterTests(GuiTestCase):
+    """AutoNoteApp.destroy must leave no after()/after_idle() callback behind,
+    including ones owned by child widgets and ones queued by <Destroy> handlers."""
+
+    def _make_app(self, project):
+        import tkinter as tk
+        from auto_note.gui import AutoNoteApp
+
+        try:
+            app = AutoNoteApp(project)
+        except tk.TclError:
+            self.skipTest("no Tk display available")
+        app.withdraw()
+        app.update_idletasks()
+        return app
+
+    def test_destroy_with_child_widget_after_idle_does_not_raise(self) -> None:
+        import tkinter as tk
+
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._make_app(Path(tmp))
+            tk.Frame(app).after_idle(lambda: None)
+            app.destroy()
+
+    def test_destroy_handler_scheduled_callbacks_are_cancelled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._make_app(Path(tmp))
+            app.bind("<Destroy>", lambda e: app.after_idle(lambda: None))
+            app.destroy()
+            self.assertEqual(app.tk.splitlist(app.tk.call("after", "info")), ())
+
+
 class DueScheduledArticlesTests(unittest.TestCase):
     def test_returns_only_past_due_scheduled_articles(self) -> None:
         from datetime import datetime
