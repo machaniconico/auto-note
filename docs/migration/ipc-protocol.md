@@ -91,6 +91,11 @@ error = {"code": <int>, "message": "<日本語>", "data": {
 - `ArticleRef` は `{path, name, absPath, hash, mtimeMs, sizeBytes}`。ハッシュはファイルの生バイト列の SHA-256。
 - `articles.save` の `baseHash: null` は、保存先に記事が存在しないことを要求する。
 - `test.pause` と `test.resume` は `--enable-test-methods` 指定時だけ使える。停止時に通知 `test.paused {point: "history.restore"}` を送り、最大 10 秒待つ。
+- `articles.list` の `items[].error.reason` は `yaml` / `frontmatter` / `empty_body` / `encoding` / `too_large` / `unsupported_location` / `io`。`io` はそのファイルだけを読めなかったことを示し(ロック中、権限なし、オフラインのプレースホルダなど)、応答全体は成功する。`articles` フォルダの列挙に失敗したときだけ、応答全体が kind `io` になる。
+- `articles.get` の `autosave` は補助情報で、自動退避を読めなくても `articles.get` は失敗しない。退避自体のエラーは `autosave.read` が返す。
+- `history.read` / `history.restore` の `id` には、`history.list` が返した `id` をそのまま送る。`/` か `\` を含む id と、`.` / `..` は `validation` / `malformed_id`。一覧にない id は `not_found`。
+- 記事を作る・書き換えるメソッド(`articles.save` / `create` / `duplicate` / `setStatus` / `markPublished`、`history.restore`)は、結果が 4 MiB を超えるなら `validation` / `too_large`(`details.maxBytes`)を返し、ファイルを変えない。
+- `articles.create` の `validation` の reason は `empty_title` / `unknown_template` / `too_large`。`settings.default_status` が不正な値のときは `draft` で作る。
 
 ## 5. Rust 側の責務
 - 起動したらすぐ `system.hello` を送る。`protocolVersion` が 1 でなければサイドカーを止め、起動エラーを UI に出す。

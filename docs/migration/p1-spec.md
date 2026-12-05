@@ -1,5 +1,5 @@
 # P1 SPEC: 記事の一覧・編集・保存・プレビュー・自動退避(サイドカー RPC)
-リスク等級 **R3**(永続形式・並行処理・公開 API)。対象は `docs/migration/parity.csv` の phase=P1(32 行)。調査日 2026-12-05、ブランチ `feature/tauri-migration`。実装は含まない。S6b の指摘を反映済み(§15)。
+リスク等級 **R3**(永続形式・並行処理・公開 API)。対象は `docs/migration/parity.csv` の phase=P1(32 行)。調査日 2026-12-05、ブランチ `feature/tauri-migration`。実装は含まない。S6b の指摘を反映済み(§15)。S9 の指摘を反映済み(§16)。
 ## 1. 採用案
 - 保存は「内容ハッシュ(sha256)で競合を検出 → 変更があればリビジョン → `article.write_text_atomic`(`src/auto_note/article.py:129`)で書く」の 1 本道にし、書き込み系はプロセス内ロック 1 個で直列化する。mtime は同期ツールが内容を変えずに書き換えるため判定に使わず、表示用に返すだけにする。
 - 既存の `article.py` / `history.py` / `autosave.py` / `workflow.py` / `scaffold.py` を呼ぶ薄い層にし、保存先・ファイル名・バイト列を Tkinter 版と同じにする。Tk 版と意図して変える点は §2 の D1〜D7 だけ。
@@ -29,17 +29,18 @@
 - 記事フォルダは `<project_dir>/articles`(`gui.py:1240`)、一覧の glob は `settings.load_settings(project_dir).article_glob`(`settings.py:73`)。設定は呼び出しごとに読む。
 - `path` は project_dir からの相対パスで、区切りは `/`(例 `articles/記事A.md`)。サイドカーが返す `path` をそのまま送り返す。Unicode 正規化はしない。
 - `hash` はディスク上の生バイト列の sha256(小文字 hex 64 桁)。`mtimeMs` は `st_mtime_ns // 1_000_000`。
-- `text` は BOM を除き、改行を `\n` にそろえたファイル全文(frontmatter を含む)。受け取った `text` は `\r\n` と `\r` を `\n` に直し、先頭の U+FEFF を 1 個除いてから比較・保存する。
-- 上限は 4 MiB(4,194,304 バイト)で、ちょうどは通す。ファイルは生のバイト数、`text` は正規化後の UTF-8 のバイト数で数える。`articles.save` は、書き込むバイト列(BOM と CRLF への変換を含む)でも数える。超えたら `validation` / `too_large`、`details.maxBytes` を付ける(16 MiB の行上限に JSON エスケープ込みで収めるため)。
+- `text` は BOM を除き、改行を `\n` にそろえたファイル全文(frontmatter を含む)。受け取った `text` は `\r\n` と `\r` を `\n` に直し、先頭の U+FEFF を 1 個除いてから比較・保存する。ファイルの先頭に BOM が 2 個以上あるときは、`articles.get` の `text` が U+FEFF で始まる(除くのは 1 個だけ)。それをそのまま保存すると 2 個目が除かれ、`changed: true` でリビジョンが 1 件残り、ファイルは BOM 1 個になる(許容。元のバイト列は履歴に残る)。
+- 上限は 4 MiB(4,194,304 バイト)で、ちょうどは通す。ファイルは生のバイト数、`text` は正規化後の UTF-8 のバイト数で数える。記事ファイルを作る・書き換えるメソッド(`articles.save` / `create` / `duplicate` / `setStatus` / `markPublished`、`history.restore`)は、書き込み後のバイト数(BOM、CRLF への変換、YAML の出し直しを含む)でも数える。超えたら `validation` / `too_large`、`details.maxBytes` を付け、呼び出し前の状態のままにする(既存の記事はバイト列不変でリビジョンも増えない。`create` / `duplicate` は新しいファイルを残さない)。`save` / `setStatus` / `markPublished` / `history.restore` は、上限を超えるバイト列を記事ファイルへ一時的にも書かない(書いてから戻す方式は不可)。保存できるのに開けないファイルを作らないための規則で、16 MiB の行上限に JSON エスケープ込みで収める意味もある。
 - エラーは `ApiError`(`src/auto_note/api/errors.py`)、code -32000。スキーマ違反だけ pydantic に任せて -32602。`validation` と `article_parse` には `details.reason` を必ず付ける。
   | 原因 | kind / reason |
   |---|---|
   | パス違反(§5) | `validation` / §5 の reason |
   | 記事がない、履歴 id がない | `not_found` |
   | `UnicodeDecodeError` | `article_parse` / `encoding` |
-  | `yaml.YAMLError` / frontmatter が辞書でない / 本文が空(解析が必須のメソッドだけ) | `article_parse` / `yaml` / `frontmatter` / `empty_body` |
+  | `yaml.YAMLError` / frontmatter が辞書でない(`ArticleError("Frontmatter must be a mapping.")`)/ 本文が空(`ArticleError("… has no article body.")`)(解析が必須のメソッドだけ) | `article_parse` / `yaml` / `frontmatter` / `empty_body` |
+  | 上の 2 つ以外の `ArticleError` | 対応表にない例外として `internal`(-32603)。`empty_body` に丸めない |
   | ハッシュ不一致 | `conflict`、`details = {baseHash, currentHash, currentMtimeMs, currentSizeBytes}`(ファイルがなければ後ろ 3 つは null) |
-  | その他の `OSError` | `io`(**新設**、`retryable: true`) |
+  | その他の `OSError` | `io`(**新設**、`retryable: true`)。例外: `articles.list` の 1 ファイル単位の失敗は行のエラー(§4)。`articles.get` の自動退避の失敗は get を失敗させない(§6) |
 - 書き込み系(`articles.save/create/duplicate/setStatus/markPublished`、`autosave.write/clear`、`history.restore`)と `articles.get` は、同じ `threading.Lock` の中で実行する(`server.py` はスレッドプールで並行に dispatch する)。外部プロセスとの競合は、ハッシュ確認から置き換えまでの間だけ検出できない(許容)。
 ## 4. メソッド
 ```
@@ -53,7 +54,7 @@ articles.list      {query?: string = "", status?: "all"|Status = "all", sort?: "
                     limit?: int 1..1000 = 500, offset?: int >= 0 = 0}
                 -> {items: ListItem[], total, totalAll}     // total = 絞り込み後の件数、totalAll = 全件数(エラー行を含む)
    ListItem      = {path, name, mtimeMs, sizeBytes, title, status: Status|null, scheduled, tags, summary, bodyChars: int|null, issues: {errors, warnings}|null,
-                    error: {reason: ParseError.reason|"encoding"|"too_large"|"unsupported_location", message}|null}
+                    error: {reason: ParseError.reason|"encoding"|"too_large"|"unsupported_location"|"io", message}|null}
 articles.get       {path}                                  -> ArticleRef & {text, newline: "lf"|"crlf", bom: bool, meta: Meta|null, parseError: ParseError|null, autosave: Autosave}
 articles.save      {path, text, baseHash: hex64|null}      -> ArticleRef & {changed: bool, revisionId: string|null, autosaveCleared: bool, meta: Meta|null, parseError}
 articles.create    {title, tags?: string[]|null = null, template?: string = "standard"} -> ArticleRef
@@ -72,11 +73,11 @@ preview.render     {path, text}                            -> {title, bodyMarkdo
                                                                issues: [{level, message}], parseError: ParseError|null}   // parseError があれば他は null
 test.pause / test.resume {point: "history.restore"}        -> {ok: true}            // --enable-test-methods のときだけ登録。通知 test.paused {point}
 ```
-- `articles.list`: 絞り込みは `gui.py:4980` と同じ。status は未設定を `draft` とみなす。query は `title / ファイル名 / summary / tags / status / scheduled` を空白でつないだ文字列への、小文字化した部分一致。`title_asc` は title を casefold した昇順。どの並びでも同点は `path` 昇順。`bodyChars` と `issues` は `inspect.inspect_file_cached(path, append_tags=settings.append_tags_by_default)` から取る。読めないファイルは `error` 付きの行にし(`title` はファイル名、`status` は null)、絞り込みにかかわらず必ず含める。glob が返したサブフォルダのファイルは `unsupported_location` の行にする(D7)。symlink、通常ファイルでないもの、拡張子が `.md` でないものは含めない。`articles` がなければ空の一覧を返し、フォルダは作らない。
-- `articles.get`: 解析できなくても `text` を返し、`parseError` を立てる(D5)。エラーにするのは、ファイルなし・UTF-8 でない・上限超えだけ。`newline` は `article._detect_newline` と同じ規則(先頭 8192 バイトに `\r\n` があれば crlf)。
-- `articles.create`: `scaffold.create_article(title, articles_dir=…, tags=tags または settings.default_tags, template=…)`。`settings.default_status` が `draft` 以外なら `workflow.set_article_status`(`gui.py:5288`)。空白だけの title と、`scaffold.list_article_templates()` にない template は `validation`(`scaffold.py:144` は黙って standard に落とすので、RPC 側で弾く)。
-- `articles.duplicate`: `workflow.duplicate_article(source, articles_dir=…)`(`workflow.py:127`)。出力は元の改行・BOM によらず LF・BOM なしになる(Tk 版と同じ。実測)。
-- `articles.setStatus` / `markPublished`: baseHash を確認してから `workflow.set_article_status` / `workflow.mark_article_published`。frontmatter を YAML で出し直すので、フロントは未保存の変更がある間は呼ばない。リビジョンは作らない(Tk 版と同じ)。
+- `articles.list`: 絞り込みは `gui.py:4980` と同じ。status は未設定を `draft` とみなす。query は `title / ファイル名 / summary / tags / status / scheduled` を空白でつないだ文字列への、小文字化した部分一致。`title_asc` は title を casefold した昇順。どの並びでも同点は `path` 昇順。`bodyChars` と `issues` は `inspect.inspect_file_cached(path, append_tags=settings.append_tags_by_default)` から取る。読めないファイルは `error` 付きの行にし(`title` はファイル名、`status` / `bodyChars` / `issues` は null、`mtimeMs` と `sizeBytes` は lstat の値)、絞り込みにかかわらず必ず含め、`totalAll` にも数える。「読めない」には、そのファイルの読み込みで出た `OSError`(権限なし、Windows の共有ロック、オフラインの OneDrive プレースホルダなど)を含み、`error.reason` は `io` にする。1 ファイルの失敗で一覧全体を失敗させない。例外は 2 つ。glob から読み込みまでの間に消えたファイル(lstat か読み込みが `FileNotFoundError`)は行にせず、`totalAll` にも数えない。`articles` フォルダの列挙そのもの(glob、または lstat の `FileNotFoundError` 以外の `OSError`)が失敗したら、応答全体を kind `io` にする。`io` の行は一時的な失敗なので、`articles.get` は通常どおり試みる(読めなければ kind `io`)。glob が返したサブフォルダのファイルは `unsupported_location` の行にする(D7)。symlink、通常ファイルでないもの、拡張子が `.md` でないものは含めない。`articles` がなければ空の一覧を返し、フォルダは作らない。
+- `articles.get`: 解析できなくても `text` を返し、`parseError` を立てる(D5)。エラーにするのは、ファイルなし・UTF-8 でない・上限超えだけ。`newline` は `article._detect_newline` と同じ規則(先頭 8192 バイトに `\r\n` があれば crlf)。自動退避の情報(`autosave`)は補助で、退避側の失敗では get を失敗させない(§6)。
+- `articles.create`: 書く前に検証する。空白だけの title は `validation` / `empty_title`、`scaffold.list_article_templates()` にない template は `validation` / `unknown_template`(`scaffold.py:144` は黙って standard に落とすので、RPC 側で弾く)。通れば `scaffold.create_article(title, articles_dir=…, tags=tags または settings.default_tags, template=…)`。`settings.default_status` が `ready` / `scheduled` / `published` なら続けて `workflow.set_article_status`(`gui.py:5288`)。`draft` と、Status の 4 種でない値(手で書いた設定の誤りなど)では呼ばず、`draft` のまま作成に成功する(設定の誤りで記事を作れなくしない)。作ったファイルが上限を超えたら、そのファイルを消して `validation` / `too_large`(§3)。作成後の status 設定が `OSError` で失敗したら kind `io` で、作成済みのファイル(`draft`)は残す。
+- `articles.duplicate`: `workflow.duplicate_article(source, articles_dir=…)`(`workflow.py:127`)。出力は元の改行・BOM によらず LF・BOM なしになる(Tk 版と同じ。実測)。複製先が上限を超えたら、複製先を消して `validation` / `too_large`(§3)。元の記事は変えない。
+- `articles.setStatus` / `markPublished`: baseHash を確認してから `workflow.set_article_status` / `workflow.mark_article_published`。frontmatter を YAML で出し直すので、フロントは未保存の変更がある間は呼ばない。リビジョンは作らない(Tk 版と同じ)。書き込み後のサイズが上限を超えるなら、記事を書き換える前に `validation` / `too_large` を返す(§3。`url` の長さもこの規則で抑える)。
 - `articles.copyText`: ディスク上の記事から作る(`gui.py:6379`)。`s = settings.append_tags_by_default` として、body = `body_with_tags(article)`(s が偽なら `article.body`)、tags = `hashtags_for(article)`(s によらない)、full = `text_bundle(article, append_tags=s)`。クリップボードへはフロントが書く。OS で開く操作(ファイル・履歴フォルダ)は Rust 側の opener で行い、サイドカーは `absPath` / `dirAbsPath` を返すだけにする。`history.list` は `ensureDir: true` のときだけ履歴フォルダを作る(`gui.py:5590`)。
 - `test.pause` は 1 回分の停止を予約する。`history.restore` はロックを取った後、`restore_revision` を呼ぶ直前に、予約があれば通知 `test.paused` を送り、`test.resume` が来るまで待つ(最大 10 秒)。`test.*` はロックを取らない。
 ### 4.1 `articles.save` の手順(ロック内)
@@ -102,16 +103,17 @@ test.pause / test.resume {point: "history.restore"}        -> {ok: true}        
 | 8 | `symlink` | `articles` 自体か対象のファイルが symlink(Windows は junction も)。リンク先が中でも拒否 | `"articles/link.md"`、`"articles/inlink.md"` |
 | 9 | `not_file` | 存在するが通常ファイルでない | `"articles/dir.md"`(ディレクトリ) |
 - 最後に、解決後のパスが `project_dir.resolve() / "articles"` の配下にあることを確かめる(違えば `outside_articles`)。
-- `history.restore` / `history.read` の `id` はファイル名だけを受ける。`/`、`\`、`..` を含めば `validation` / `malformed_id`。`history.list` に出ない id は `not_found`。
+- `history.restore` / `history.read` の `id` は、`history.list` が返す `id`(ファイル名)との完全一致でだけ使う。`id` からパスを組み立てない。`/` か `\` を含む id と、`.` / `..` そのものは `validation` / `malformed_id`。それ以外で `history.list` に出ない id は(空文字列や制御文字を含むものも)`not_found`。名前の途中に `..` を含むだけの id は拒否しない(`articles/a..b.md` のリビジョン名は `…-save-a..b.md`)。
 ## 6. 自動退避と履歴
 - 保存先は `autosave.autosave_path(project_dir, <絶対パス>)` = `.auto-note/autosaves/<stem 先頭 48 字>-<sha1(小文字化した絶対パス) 先頭 12 桁>.md.autosave`(`autosave.py:20`)。中身はエディタ全文の UTF-8・LF・BOM なし。読み書きは `autosave.py` の関数だけを使う。退避のパスにあるものが通常ファイルでなければ、`exists: false` として扱う。
 - `autosave.write`: 記事があって内容が `text` と同じなら、書かずに退避を消す(`written: false, cleared: true`、`gui.py:5102`)。違えば `write_autosave`。記事本体と履歴には触れない。
 - `restorable`(自動で復元を提案する条件)= 退避がある、かつ 0 バイトでない、かつ退避の mtime が記事の mtime より新しい(記事がなければ新しいとみなす。ここまで `autosave.has_newer_autosave` と同じ)、かつ内容が記事と違う。`restorable` が false でも `autosave.read` は `text` を返す(手動で復元できる)。復元は「エディタに読み込んで未保存状態にする」だけで、記事ファイルは保存するまで変えない(`gui.py:5133`)。未保存の破棄を選んでも退避は消さない(Tk 版と同じ。次に開いたときに提案される)。
-- 履歴の `id` はリビジョンのファイル名。その記事のものと認めるのは、通常ファイルで、名前が `^\d{8}-\d{6}-<label>-<記事のファイル名から .md を除いたもの>(-\d+)?\.md$` に一致するものだけ。label は `save`、`before-restore`、`before-meta`、`before-cover`、`before-image-insert` の 5 種に限る(`history.create_revision` の呼び出し元が実際に使うもの。`gui.py:5485`、`history.py:57`、`gui.py:5453`、`gui.py:5633`、`__main__.py:1003`)。並びは mtime の降順(`history.py:45`)。
+- 退避や記事を読めないときの扱い。`articles.get` の `autosave` は次のとおりにする。(a) 退避の stat が `OSError`(`.auto-note/autosaves` が通常ファイルの場合など)なら、退避なしと同じ値(`exists: false, sizeBytes: 0, updatedAtMs: null, newerThanArticle: false, restorable: false`)。(b) 退避はあるが内容の読み込みが `OSError` なら、`exists: true` で、`restorable` は内容比較を省いた Tk 版の条件(`newerThanArticle` かつ `sizeBytes > 0`)。一時的な失敗で提案を落とすと、次の保存で退避が消えて未保存の内容を失うので、提案する側に倒す。(c) 退避が UTF-8 でない・上限超えなら `exists: true, restorable: false`。`autosave.read` は、退避ファイル自体が原因の失敗だけをエラーにする(stat・読み込みの `OSError` は `io`、UTF-8 でなければ `article_parse` / `encoding`、上限超えは `validation` / `too_large`)。記事側が原因で内容を比べられないとき(記事が UTF-8 でない、上限超え、読み込みが `OSError`)はエラーにせず `text` を返し、`restorable` は Tk 版の条件で決める。`autosave.write` は比較のために記事を読むので、記事が UTF-8 でない・上限超えなら §3 のエラーを返して何も書かない(アプリで開けない記事に退避は作らない)。
+- 履歴の `id` はリビジョンのファイル名。その記事のものと認めるのは、通常ファイルで、名前が `^[0-9]{8}-[0-9]{6}-<label>-<記事のファイル名から拡張子を除いたもの>(-[0-9]+)?\.md$` に一致するものだけ。数字は ASCII の `0`〜`9` に限る(`history.py` が作る名前は `strftime` と連番で、ASCII の数字しか出ない。Python の `\d` は全角数字などにも一致するので使わない。パターン全体に `re.ASCII` を付ける方法は採らない)。末尾の `.md` は、記事の拡張子と同じく大文字小文字を問わない(`articles/u.MD` のリビジョンは `…-save-u.MD`)。label は `save`、`before-restore`、`before-meta`、`before-cover`、`before-image-insert` の 5 種に限る(`history.create_revision` の呼び出し元が実際に使うもの。`gui.py:5485`、`history.py:57`、`gui.py:5453`、`gui.py:5633`、`__main__.py:1003`)。並びは mtime の降順(`history.py:45`)。
 - この規則で D4 が成り立つ理由: 記事を直下に限ると(D7)、履歴フォルダを共有する 2 つの記事はファイル名が必ず違い、一方の名前に `-数字` を足しても他方にならない(足すと履歴フォルダの名前も変わる)。label を固定の 5 種にすると、名前から label と記事名を一意に切り分けられる。履歴フォルダの命名とリビジョンのファイル名は変えないので、既存の履歴はそのまま読める。5 種以外の label のファイルは一覧に出さない(消しもしない)。
-- `history.restore` は `history.restore_revision`(`history.py:48`)を呼ぶ。現在の内容を label `before-restore` で残してから、リビジョンをバイト単位で複製する。自動退避は消さない。`history.read` は `errors="replace"` で読み、改行を `\n` にそろえる(表示専用)。
+- `history.restore` は `history.restore_revision`(`history.py:48`)を呼ぶ。現在の内容を label `before-restore` で残してから、リビジョンをバイト単位で複製する。自動退避は消さない。`history.read` は `errors="replace"` で読み、改行を `\n` にそろえる(表示専用)。リビジョンが上限を超えていれば、`history.read` も `history.restore` も `validation` / `too_large` で、記事もリビジョンも変えない(`before-restore` も作らない)。
 ## 7. プレビュー
-- `preview.render` は `text` を `article.py` の規則で解析する(frontmatter の分離、title がなければ最初の H1 を title にして本文から除く、`settings.append_tags_by_default` なら `body_with_tags`)。このために `article._load_article_uncached` から `parse_article_text(text, source) -> Article` を切り出す(挙動は変えない。既存コードへの変更はこれだけ)。ファイルは読まない・書かない。
+- `preview.render` は `text` を `article.py` の規則で解析する(frontmatter の分離、title がなければ最初の H1 を title にして本文から除く、`settings.append_tags_by_default` なら `body_with_tags`)。このために `article._load_article_uncached` から `parse_article_text(text, source) -> Article` を切り出す(挙動は変えない)。ファイルは読まない・書かない・存在も調べない。`issues` は `inspect.inspect_article(article, append_tags=…, check_images=False)` から取り、画像ファイルの存在確認を含めない(未保存のテキストに書かれた任意のパスの有無を返さないため)。一覧の `issues`(§4)はディスク上の記事が対象なので、画像の確認を含む。このために `inspect_article` に `check_images: bool = True` を足す(既定は従来の挙動で、既存の呼び出し元は変えない)。
 - フロントは `bodyMarkdown` を HTML にする。生 HTML は無効にし、出力をサニタイズする。リンクは外部ブラウザで開く。入力から 300 ms 待って呼ぶ。対応する記法は見出し(h2 / h3)、太字、取り消し線、箇条書き、番号付きリスト、引用、コードブロック、リンク、水平線。**note の対応記法は未検証の仮定**。
 ## 8. 受け入れテスト(`tests/acceptance/p1/`、実装者は編集禁止)
 - 実サイドカーを子プロセスで起動する。`conftest.py` に `tests/api/conftest.py` の `Sidecar` と同等のヘルパを置く(期限は 30 秒。H10 だけ `--enable-test-methods` を付ける)。`P = tmp_path.resolve()`、`O` = P の外に作る別の一時フォルダ。未実装の状態では全件が落ちること(メソッド未登録で -32601 になる)。skip / xfail は使わない。symlink を作れない環境では、そのテストだけ本体の前で return する。
@@ -201,6 +203,32 @@ test.pause / test.resume {point: "history.restore"}        -> {ok: true}        
 | V03 `test_preview_parse_errors` | A = LF | text = BADYAML / `""` | OK、parseError.reason が yaml / empty_body、title null |
 | X01 `test_utf8_size_limit_across_rpc_methods` | A = LF。`articles/big.md` = T4 の UTF-8、`articles/huge.md` = HUGE、`articles/c.md` = `b"\r\n"`。この順で実行 | (1) `autosave.write {text: T4}`、続けて `{text: T4P}` (2) `preview.render {text: T4}` / `{text: T4P}` (3) `articles.list {}` (4) `articles.save {text: T4, baseHash: H(LF)}` (5) `articles.save {path: "articles/c.md", text: "\n" × 2,097,153, baseHash: H(b"\r\n")}` | (1) written true、次は `ERR(validation, too_large)` で退避のバイト列は T4 のまま (2) OK で `bodyMarkdown == T4` / `ERR(validation, too_large)` (3) big.md は error null、huge.md は `error.reason == "too_large"` (4) OK、`len(disk(A)) == 4194304` (5) `ERR(validation, too_large)`(CRLF にすると 4,194,306 バイト)、`disk == b"\r\n"` |
 - ロックの外に置くテスト(実装前から通るため): `tests/api/test_tk_save_contract.py::test_tk_save_sequence_unchanged`。`src/auto_note/gui.py` をテキストとして読み、`save_editor` に `_read_text(article.source) != text`、`create_revision(self.project_dir, article.source)`、`write_text_atomic(article.source, text)` があり、`_read_text` が `read_text(encoding="utf-8-sig", errors="replace")` であることを確かめる。落ちたら K01 の手順と §4.1 を見直す。
+- S9 で足したテスト。落ちる 11 件は新規ファイル `tests/acceptance/p1/test_p1_s9.py` に置く(ロック対象。既存の 7 ファイルと `conftest.py` は 1 バイトも変えず、補助関数はこのファイルの中に書く)。`gate.py red` はこのファイルだけを対象にする(既存ファイルは実装済みで通るため)。すでに通る回帰固定は、ロックの外の `tests/api/test_p1_pins.py` と `tests/test_inspect.py` に置く。
+- 追加の記法: `PAD4 = b"---\ntitle: t\nstatus: draft\n---\n\n" + b"a" × 4,194,271 + b"\n"`(ちょうど 4,194,304 バイト。テスト内で `len` を assert する)。「読めなくする」= POSIX は `chmod(0)`(euid が 0 なら本体の前で return)、Windows はテスト側で `msvcrt.locking` により全バイトをロックしたまま呼ぶ(**未検証の仮定**。効かなければ Windows では本体の前で return)。
+
+S9 追加テストの入力と期待値(テスト名 / 入力 / 期待値):
+**落ちる 11 件(`tests/acceptance/p1/test_p1_s9.py`、ロック対象)**。どれも HEAD 780a901 で落ちることを実測済みです。
+- L08 `test_list_unreadable_file_is_io_row` / `articles/ok.md` = LF、`articles/bad.md` = LF を「読めなくする」。その後はじめての呼び出しとして `articles.list {}`、続けて `{status: "published"}`、`{query: "zzz"}`、`articles.get {path: "articles/bad.md"}` / `{}` は OK で 2 件、`total == totalAll == 2`。bad は `error.reason == "io"`、`error.message` が空でない文字列、`title == "bad.md"`、`status` / `bodyChars` / `issues` が null、`sizeBytes == len(LF)`。ok は error null。published と zzz はどちらも [bad] だけで `totalAll == 2`。get は kind io で `retryable == true`。
+- H12 `test_history_article_name_with_dotdot` / `articles/a..b.md` = LF、save(E)。`history.list`、その id で `history.read`、id を `".."` / `"."` / `"x..y.md"` にした `history.read`、最後に最初の id で `history.restore` / list は 1 件で id の末尾が `-save-a..b.md`。read は OK で `text == T(LF)`。`".."` と `"."` は `ERR(validation, malformed_id)`、`"x..y.md"` は kind not_found。restore は OK で `disk == LF`。
+- H13 `test_history_ignores_non_ascii_digit_names` / A = LF を 1 回保存。`revs(A)` に通常ファイル `２０２６０１０１-000000-save-記事A.md` と `20260101-000000-save-記事A-２.md` を置く。list、続けてその 2 つの id で read と restore / list は 1 件(保存で出来たもの)。2 つの id は read も restore も kind not_found、disk 不変、置いたファイルは残る。
+- M05 `test_set_status_too_large_result_keeps_article` / `articles/s.md` = PAD4。前提として別フォルダの複製に `workflow.set_article_status(copy, "scheduled")` を実行し、`len > 4194304` を assert。(1) `setStatus {baseHash: H(PAD4), status: "ready"}` (2) `setStatus {baseHash: (1) の hash, status: "scheduled"}` (3) `articles.get` / (1) OK で `sizeBytes == 4194304`。(2) `ERR(validation, too_large)`、`details.maxBytes == 4194304`、`disk` は (1) の後と同じ、`articles/` は `s.md` だけ。(3) OK。
+- M06 `test_mark_published_too_large_url_keeps_article` / A = LF。`markPublished {baseHash: H(LF), url: "https://note.com/" + "a" × 4,194,304}` / `ERR(validation, too_large)`、`disk(A) == LF`、`revs(A)` が空、`articles/` は `記事A.md` だけ。
+- C08 `test_duplicate_too_large_result_leaves_no_file` / `articles/s.md` = PAD4。前提として別フォルダで `workflow.duplicate_article` の結果が `> 4194304` を assert。`articles.duplicate {path: "articles/s.md"}` / `ERR(validation, too_large)`、`articles/` は `s.md` だけ、`disk == PAD4`。
+- C09 `test_create_too_large_leaves_no_file` / 空の project、設定ファイルなし。`articles.create {title: "y", tags: ["a" × 4,194,304]}` / `ERR(validation, too_large)`、`articles/` にファイルが 1 つもない(フォルダの有無は問わない)。
+- C10 `test_create_invalid_default_status_falls_back_to_draft` / `.auto-note/settings.json` = `{"default_status": "bogus"}`。`articles.create {title: "x"}`、続けて結果の path で `articles.get` / create は OK。`articles/` のファイルは 1 件。get の `meta.status == "draft"`、parseError null。
+- A11 `test_get_ok_when_autosave_dir_unusable` / A = LF。`.auto-note/` を作り、`.auto-note/autosaves` を通常ファイルとして作る。`articles.get` / OK で `autosave == {exists: false, sizeBytes: 0, updatedAtMs: null, newerThanArticle: false, restorable: false}`。Linux では現状 io で落ちる。Windows では現状でも通る見込み(未検証)。
+- A12 `test_get_offers_restore_when_autosave_unreadable` / A = LF。`auto_note.autosave.write_autosave(P, P/A, "退避")`、退避の mtime を記事 + 100 秒にし、退避を「読めなくする」。`articles.get`、続けて `autosave.read` / get は OK で `autosave.exists == true`、`sizeBytes == 6`、`newerThanArticle == true`、`restorable == true`。read は kind io で `retryable == true`。
+- A13 `test_autosave_read_ok_when_article_unreadable` / (1) A = CP932、退避 `"退避"`(mtime は記事 + 100 秒)(2) 同じ状態で退避の mtime を記事 − 10 秒に (3) A = HUGE、退避 `"退避"`(記事 + 100 秒)。それぞれ `autosave.read` / (1) OK、`text == "退避"`、exists true、newerThanArticle true、restorable true。(2) OK、text は返る、restorable false。(3) OK、`text == "退避"`、restorable true。
+**すでに通る回帰固定 9 件(ロックの外、`gate.py red` の対象外)**
+- N01 `tests/api/test_p1_pins.py::test_save_double_bom_collapses_to_single_with_revision` / `articles/d.md` = `BOM + BOM + b"# t\n\nx\n"`。get → `save {text: get.text, baseHash: get.hash}` / `get.text == "\ufeff# t\n\nx\n"`、`get.bom == true`。save は changed true、revisionId が null でない、`disk == BOM + b"# t\n\nx\n"`、revs が 1 件でバイト列が元のまま。
+- N02 `…::test_preview_issues_skip_image_existence_but_list_counts_it` / `IMG = "---\ntitle: 記事A\n---\n\n本文A\n\n![x](missing.png)\n"`、A = IMG。`preview.render {path: A, text: IMG}` と `articles.list {}` / preview の issues に level error がなく、message に `画像` を含むものがない。list の `items[0].issues.errors == 1`。
+- N03 `…::test_default_log_dir_not_created_until_first_record` / 空のフォルダを project に、`--log-dir` なしで起動。`system.ping`、`articles.get {path: "../x.md"}`、`articles.list {}` / 順に OK、`ERR(validation, traversal)`、OK。その後も project フォルダが空(`.auto-note` がない)。
+- N04 `…::test_history_restore_and_read_reject_oversized_revision` / A = LF を 1 回保存(`disk == b"x\n"`)。`revs(A)` に `20260101-000000-save-記事A.md` = HUGE を置く。その id で restore と read / どちらも `ERR(validation, too_large)`、`disk(A) == b"x\n"`、`revs(A)` のファイル名の集合が不変。
+- N05 `…::test_autosave_write_rejected_when_article_not_utf8` / A = CP932、退避 `"退避"` あり。`autosave.write {text: "新"}` / `ERR(article_parse, encoding)`、退避のバイト列は `"退避".encode()` のまま。
+- N06 `…::test_get_reports_invalid_utf8_autosave_as_not_restorable` / A = LF、退避ファイル = `b"\xff\xfe"`(mtime は記事 + 100 秒)。`articles.get` / OK、`autosave.exists == true`、`newerThanArticle == true`、`restorable == false`。
+- N07 `…::test_history_accepts_uppercase_md_extension` / `articles/u.MD` = LF。`save {text: "x\n", baseHash: H(LF)}` → `history.list` → その id で read / list は 1 件で id の末尾が `-save-u.MD`。read は `text == T(LF)`。
+- N08 `…::test_create_validation_reasons` / 空の project。`articles.create {title: "   "}` と `{title: "x", template: "nope"}` / `ERR(validation, empty_title)` と `ERR(validation, unknown_template)`。
+- `tests/test_inspect.py::test_inspect_article_checks_images_by_default` / `a = article.parse_article_text(IMG, tmp_path/"a.md")`。`inspect_article(a)` と `inspect_article(a, check_images=False)` / 前者は issues に level error が 1 件あり、message が `画像ファイルが見つかりません` で始まる。後者は level error が 0 件。
 ## 9. フロント側の受け入れ基準
 単体(vitest + testing-library。`app/web/src/rpc/mock.ts` を P1 メソッドの偽サイドカーに広げる。OS で開く処理は `app/web/src/lib/opener.ts` の `openPath(absPath)` と `openExternal(url)` に集約し、テストはこの 2 つを差し替える):
 | テスト名 | 期待 |
@@ -217,6 +245,8 @@ test.pause / test.resume {point: "history.restore"}        -> {ok: true}        
 | `filters call articles.list and clear resets both` | 検索語と状態の変更で `articles.list` を呼び直し、絞り込み解除で `query: ""`、`status: "all"` に戻る |
 | `test_preview_debounces_renders_markdown_and_opens_external_links` | 300 ms 以内に 3 回入力すると、最後の入力から 300 ms 後に `preview.render` が 1 回だけ、最後の text で呼ばれる。`bodyMarkdown` が `"## 見出し\n\n**太字** [l](https://example.com)"` なら h2、strong、a が DOM に出る。リンクをクリックすると `openExternal("https://example.com")` が 1 回呼ばれ、画面は遷移しない |
 | `test_create_skips_default_editor_and_explicit_open_uses_rust_opener` | 新規作成で `articles.create` → 一覧を更新 → 新しい記事を選んでエディタに表示する。この間 `openPath` は呼ばれない(D6)。「ファイルを開く」で `openPath(get の absPath)` が 1 回。「履歴フォルダ」で `history.list {ensureDir: true}` の後に `openPath(dirAbsPath)` が 1 回 |
+| `io error row tries get and offers retry` | 一覧の行が `error.reason: "io"`、mock の `articles.get` が 1 回目は kind io、2 回目は成功。行を選び、「再試行」を押す。選択で `articles.get` が 1 回呼ばれ、再試行の案内が出てエディタは開かない。再試行でもう 1 回呼ばれ、エディタが開く(`unsupported_location` と違い、読み取り不可の扱いにしない) |
+| `restore offer survives autosave.read failure` | get の `autosave.restorable` が true、mock の `autosave.read` が kind io。提案で「はい」を押す。エラーの案内が出る。エディタは記事の text のままで、未保存にならない。`autosave.clear` は呼ばれない |
 
 E2E(実アプリ + 実サイドカー + 一時 project。**実行手段は tauri-driver を想定、この環境で動くかは未検証**):
 | シナリオ名 | 手順と期待 |
@@ -238,7 +268,11 @@ E2E(実アプリ + 実サイドカー + 一時 project。**実行手段は tauri
 | `app/web/src/rpc/mock.ts`、`app/web/src/lib/opener.ts`(新規)、記事ルートの画面一式(新規) | §9 |
 | `docs/migration/parity.csv` | P1 行の api_method を §4 の名前に直す(`articles.getBody` → `articles.copyText`、`articles.restoreHistory` → `history.restore`、`articles.history` → `history.list`、`autosave.list` / `autosave.offerRestore` → `autosave.read`、`autosave.save` → `autosave.write`、`mark_published` → `articles.markPublished`、`app.close` は空欄)。完了した行を done に |
 | `tests/acceptance/p1/*`、`tests/api/test_tk_save_contract.py` | §8 |
-- 変えない: `history.py`、`autosave.py`、`workflow.py`、`scaffold.py`、`settings.py`、`gui.py`。
+| `src/auto_note/inspect.py` | `inspect_article` に `check_images: bool = True` を追加(§7)。既定は従来どおりで、Tk 版・CLI の呼び出し元は変えない。`tests/test_inspect.py` で守る |
+| `src/auto_note/api/logging_setup.py`(と `server.py` の呼び出し) | `--log-dir` を省いたときの既定のログ(`<project>/.auto-note/logs`)は、最初のログ記録のときにフォルダとファイルを作る(`configure_logging(log_dir, delay=True)`)。起動しただけ、または失敗した呼び出しだけでは project に何も作らない。`--log-dir` を指定したときは従来どおり起動時に作る |
+| `tests/acceptance/p1/test_p1_s9.py`(新規、ロック対象)、`tests/api/test_p1_pins.py`(新規)、`tests/test_inspect.py`(新規) | §8 の S9 追加分 |
+| `app/web/src/rpc/` の型と `mock.ts` | `ListItem.error.reason` に `io` を追加 |
+- 変えない: `history.py`、`autosave.py`、`workflow.py`、`scaffold.py`、`settings.py`、`gui.py`。P0 以前からある既存コードへの変更は、この表に載せたものだけ(`article.py`、`inspect.py`、`api/logging_setup.py`、`api/server.py`、`api/schemas.py`、`api/errors.py`、`api/methods/system.py`)。
 ## 11. 壊れうる箇所と検知
 | 箇所 | 検知 |
 |---|---|
@@ -250,11 +284,20 @@ E2E(実アプリ + 実サイドカー + 一時 project。**実行手段は tauri
 | 自動退避のパスが Tk 版とずれる(絶対パスの作り方の違い) | A01、A07 |
 | `history.restore_revision` は `shutil.copy2` で、原子的でない。mtime がリビジョンの時刻に戻るため、古い退避が「新しい」と判定されうる | 直前に `before-restore` が残る(H04)。提案は内容比較で抑える(A06) |
 | Tk 版と Tauri 版を同時に開くと、Tk 版は競合を検出せずに上書きする | Tauri 側は次の保存で conflict になる(S08) |
+| 1 ファイルの読み取り失敗で一覧全体が落ちる | L08 |
+| 書き込み系がエラーを返したのに、ファイルが変わっている・残っている | M05、M06、C08、C09 |
+| サイズ確認を「書いてから戻す」で実装する | テストでは検知できない。レビューで §3 と照合する |
+| 退避や記事の読み取り失敗が、別の操作のエラーになる | A11、A12、A13 |
+| 新しい `ArticleError` が `empty_body` に化ける | テストなし(届く入力がない)。レビューで `file_errors` の対応を確認する |
+| `inspect_article` の既定挙動が変わり、Tk 版の画像チェックが消える | `tests/test_inspect.py` |
+| setStatus / markPublished の空実行と本番で結果のサイズが変わる | 起きない想定(status と url は同じ、`published_at` は固定幅)。M01 がバイト一致を守る |
 ## 12. 範囲外
 - CSV 出力(`export_inventory_action`)とダッシュボード(`open_dashboard`)。§14 の決定 4 を参照。メタ情報ダイアログ、公開予定の保存・削除、画像挿入、カバー設定(P1 の行にない)。プレビューでのローカル画像の表示、note の表示との厳密な一致。
 - サブフォルダにある記事の編集(D7)。ファイル監視による外部変更の即時通知、差分表示、3 者マージ。リビジョンの上限・間引き、`history.revision_dir` の命名の修正、既存履歴の移行。
 - fsync による電源断への耐久性(`write_text_atomic` は fsync しない)、POSIX の権限の保持(保存後は 0600 になる。Tk 版と同じ)、macOS の NFD ファイル名、Windows の予約名。
 - cp932 など UTF-8 以外の読み書き(§14 の決定 2)。
+- 長すぎる title(ファイル名の上限超え)は kind `io` になる(Tk 版も OSError。実測: `あ` × 300 で `io`、ファイルは出来ない)。文字数の上限は P1 では設けない。
+- 先頭に BOM が 2 個以上あるファイルの厳密な往復(§3 のとおり 1 個に収束する)。
 ## 13. 未決だった点(§14 で決定済み)
 1. **BOM**: 「BOM を保持」と「Tk 版とバイト一致」は両立しない(Tk 版は BOM を消す)。 (a) 保持する / (b) Tk 版に合わせて消す。
 2. **cp932 の既存ファイル**: (a) 開かず、保存も拒否する / (b) cp932 として開き、cp932 のまま保存する / (c) 開いて、保存時に UTF-8 へ変換する。
@@ -275,3 +318,13 @@ E2E(実アプリ + 実サイドカー + 一時 project。**実行手段は tauri
 - 上限の数え方を明確にした(§3)。ちょうど 4 MiB は通す。save は CRLF・BOM に変換した後のバイト数でも数える(保存できるのに開けないファイルを作らないため)。
 - `articles.copyText` の出力を設定ごとに明記(§4)。`history.list` に `ensureDir` を追加。退避のパスが通常ファイルでなければ `exists: false`(§6)。
 - M01〜M03 の入力に `path` と `baseHash` を明記。P01 の対象に `history.read` を追加。`details.reason` が必須なのは `validation` と `article_parse` だけに直した。
+## 16. 変更点(S9 実装レビュー反映、2026-12-05)
+- B1: 1 ファイルの `OSError` は一覧の行のエラー(`error.reason: "io"`)にした。全体が `io` になるのはフォルダの列挙が失敗したときだけ(§3、§4)。
+- m1: 履歴 id の拒否を「`/` か `\` を含む、または `.` / `..` そのもの」に狭めた。id は一覧との完全一致でしか使わないと明記(§5)。`articles/a..b.md` の履歴を読めなかったため。
+- m3: 履歴名の数字を ASCII の `[0-9]` に限定。拡張子は大文字小文字を問わないと明記(§6)。
+- m5: 書き込み後のサイズ確認を `create` / `duplicate` / `setStatus` / `markPublished` / `history.restore` にも広げ、超えるなら何も変えないと決めた(§3、§4、§6)。実測で、エラーを返した時点で記事が書き換わっていた。
+- m6: `articles.get` は退避側の失敗で失敗しない。`autosave.read` のエラーは退避自体が原因のときだけ。内容を比べられないときは Tk 版の条件で `restorable` を決める(§6)。
+- m7: `default_status` が Status の 4 種でなければ `draft` とみなす。`create` の reason 名(`empty_title`、`unknown_template`)を明記。対応表にない `ArticleError` は `internal`(§3、§4)。
+- m8: `inspect.inspect_article(check_images=)` と、既定ログの遅延作成を、変更対象として認めた(§7、§10)。
+- m2: BOM が 2 個以上あるファイルは、無変更の保存で 1 個に収束する(現状のまま。§3、§12)。
+- テストを追加: 落ちる 11 件(L08、H12、H13、M05、M06、C08、C09、C10、A11、A12、A13)、回帰固定 9 件(N01〜N08、`test_inspect_article_checks_images_by_default`)、フロント 2 件。ロック済みテストの意味は変えていない。
