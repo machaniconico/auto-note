@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "ファイル・フォルダは opener の path 権限で開かず、Rust のコマンド open_project_path が起動時のプロジェクトフォルダ内(articles 直下の .md と .auto-note/history 配下)に絞って開く。opener は http(s) の URL だけ。閉じる確認のあとにウィンドウを破棄するため window の destroy を許す。",
+  "description": "ファイル・フォルダは Rust のコマンド open_project_path が起動時のプロジェクトフォルダ内で開く。対象は articles 直下の .md、.auto-note/history 配下のフォルダと .md、.auto-note/dashboard.html、.auto-note/reports 直下の .csv。opener は http(s) の URL だけ。閉じる確認のあとにウィンドウを破棄するため window の destroy を許す。",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",

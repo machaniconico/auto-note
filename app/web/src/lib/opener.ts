@@ -14,7 +14,7 @@ export function toProjectRelative(projectDir: string, absPath: string): string |
 
 /**
  * 絶対パスのファイル・フォルダを OS の既定アプリで開く。Tauri 外(ブラウザ開発時)では何もしない。
- * 開ける場所の判定は Rust の `open_project_path` が実体パスで行う(articles 直下の .md と履歴フォルダだけ)。
+ * 開ける場所の判定は Rust の `open_project_path` が実体パスで行う。
  */
 export async function openPath(absPath: string): Promise<void> {
   if (!isTauri()) return;

@@ -53,6 +53,9 @@ export function ArticlesPage() {
   const [status, setStatus] = useState<StatusFilter>("all");
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState<RpcError | null>(null);
+  const [actionNotice, setActionNotice] = useState("");
+  const [reportPending, setReportPending] = useState(false);
+  const reportInFlight = useRef(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [preview, setPreview] = useState<(PreviewResult & { path: string }) | null>(null);
 
@@ -211,6 +214,7 @@ export function ArticlesPage() {
 
   const run = (action: () => Promise<void>) => {
     setActionError(null);
+    setActionNotice("");
     void (async () => {
       try {
         await action();
@@ -218,6 +222,20 @@ export function ArticlesPage() {
         setActionError(toRpcError(cause));
       }
     })();
+  };
+
+  const runReport = (action: () => Promise<void>) => {
+    if (reportInFlight.current) return;
+    reportInFlight.current = true;
+    setReportPending(true);
+    run(async () => {
+      try {
+        await action();
+      } finally {
+        reportInFlight.current = false;
+        setReportPending(false);
+      }
+    });
   };
 
   const create = async (title: string) => {
@@ -236,6 +254,26 @@ export function ArticlesPage() {
           <h1>記事</h1>
           <Button onClick={() => { setCreating(true); }}>新規作成</Button>
         </div>
+        <div className="toolbar">
+          <Button variant="ghost" disabled={reportPending} onClick={() => {
+            runReport(async () => {
+              const { name } = await rpc<{ name: string }>("articles.exportCsv");
+              setActionNotice(`記事CSVを出力しました: ${name}`);
+            });
+          }}>
+            CSV出力
+          </Button>
+          <Button variant="ghost" disabled={reportPending} onClick={() => {
+            runReport(async () => {
+              const { absPath } = await rpc<{ absPath: string }>("articles.dashboard");
+              await openPath(absPath);
+              setActionNotice("ダッシュボードを開きました");
+            });
+          }}>
+            ダッシュボード
+          </Button>
+        </div>
+        {actionNotice && <p className="notice" role="status">{actionNotice}</p>}
         <div className="filters">
           <input
             type="text"

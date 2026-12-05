@@ -4,11 +4,11 @@ show_command_palette,ホーム,コマンド検索,show_command_palette,button,P4
 clear_article_filters,記事,絞り込み解除,clear_article_filters,button,P1,articles.list,done,
 copy_selected,記事,本文コピー,copy_selected,button,P1,articles.copyText,done,ボタン+ショートカット+パレットから呼ばれる; ショートカット <Control-Shift-C>; ボタン表記: 本文コピー / 本文 / 全文 / タグ
 duplicate_selected_article_action,記事,複製,duplicate_selected_article_action,button,P1,articles.duplicate,done,ボタン+パレットの両方; パレット表記: 記事を複製
-export_inventory_action,記事,CSV出力,export_inventory_action,button,P4,articles.exportCsv,todo,ボタン+パレットの両方; パレット表記: 記事CSV出力; ボタン表記: CSV出力 / 記事CSV出力; 他タブにも配置: ヘルプ; P1 から P4 へ移送(2026-12-05、P1 の SPEC に基準なし)
+export_inventory_action,記事,CSV出力,export_inventory_action,button,P1,articles.exportCsv,done,ボタン+パレットの両方; パレット表記: 記事CSV出力; ボタン表記: CSV出力 / 記事CSV出力; 他タブにも配置: ヘルプ
 mark_published,記事,公開済みにする,mark_published,button,P1,articles.markPublished,done,ボタン表記: 公開済みにする / 選択記事を公開済みにする; 他タブにも配置: 予定
 on_editor_modified,記事,エディタ変更(未保存フラグ),on_editor_modified,event,P1,,done,イベント: <<Modified>>; UI内で完結(RPC不要の見込み); P1 で実装(editor-store の dirty 判定)
 on_select_article,記事,記事一覧の選択,on_select_article,event,P1,articles.get,done,イベント: <<TreeviewSelect>>
-open_dashboard,記事,ダッシュボード,open_dashboard,button,P4,articles.openDashboard,todo,P1 から P4 へ移送(2026-12-05、P1 の SPEC に基準なし)
+open_dashboard,記事,ダッシュボード,open_dashboard,button,P1,articles.dashboard,done,
 open_selected_file,記事,ファイルを開く,open_selected_file,button,P1,articles.get,done,ボタン表記: ファイルを開く / 外部で開く; P1 で実装(Rust open_project_path)
 open_selected_history_folder,記事,履歴フォルダ,open_selected_history_folder,button,P1,history.list,done,P1 で実装(history.list ensureDir + open_project_path)
 refresh_articles,記事,記事一覧の絞り込み入力・状態フィルタ,refresh_articles,event,P1,articles.list,done,

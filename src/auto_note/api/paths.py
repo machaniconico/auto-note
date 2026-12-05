@@ -38,6 +38,8 @@ def file_errors() -> Iterator[None]:
         raise _parse_error("yaml", str(exc)) from exc
     except ArticleError as exc:
         message = str(exc)
+        if message.startswith("No markdown files found in "):
+            raise validation("no_articles", "記事がありません。") from exc
         if message == "Frontmatter must be a mapping.":
             raise _parse_error("frontmatter", message) from exc
         if message.endswith(" has no article body."):

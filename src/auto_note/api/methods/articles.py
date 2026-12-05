@@ -9,7 +9,7 @@ from stat import S_ISREG
 from tempfile import TemporaryDirectory
 from typing import TypedDict, get_args
 
-from auto_note import article, autosave, history, scaffold, workflow
+from auto_note import article, autosave, export, history, manual, scaffold, workflow
 from auto_note.inspect import inspect_file_cached
 from auto_note.paths import unique_path
 from auto_note.settings import load_settings
@@ -69,6 +69,34 @@ def _article_glob(directory: Path, pattern: str) -> Iterator[Path]:
     except FileNotFoundError:
         return
     yield from directory.glob(pattern)
+
+
+def _report_articles(directory: Path, pattern: str) -> list[Path]:
+    root = directory.resolve()
+    files: list[Path] = []
+    for path in _article_glob(directory, pattern):
+        info = stat_if_present(path, follow_symlinks=False)
+        relative = path.relative_to(directory).as_posix()
+        if info is None:
+            continue
+        if is_link(info):
+            raise validation("symlink", f"記事の対象がリンクです: {relative}")
+        if not S_ISREG(info.st_mode):
+            continue
+        if not path.resolve().is_relative_to(root):
+            raise validation(
+                "unsupported_location", f"記事フォルダの外にあるファイルです: {relative}"
+            )
+        files.append(path)
+    return files
+
+
+def _reject_report_links(project: Path, *paths: Path) -> None:
+    for path in paths:
+        info = stat_if_present(path, follow_symlinks=False)
+        if info is not None and is_link(info):
+            relative = path.relative_to(project).as_posix()
+            raise validation("symlink", f"出力先がリンクです: {relative}")
 
 
 def _list_item(
@@ -236,6 +264,52 @@ def register_articles_methods(rpc: Dispatcher, lock: LockType) -> None:
                     "autosave": autosave_data(
                         project, path, current=current, include_text=False
                     ),
+                }
+            )
+
+    @rpc.method("articles.exportCsv", Params)
+    def export_csv(params: Params) -> Result:
+        with lock, file_errors():
+            directory = articles_directory(project)
+            output = project / ".auto-note"
+            reports = output / "reports"
+            _reject_report_links(project, output, reports)
+            _report_articles(directory, load_settings(project).article_glob)
+            # The exporter can select a dangling link as an available CSV name.
+            _reject_report_links(project, *reports.glob("article-inventory-*.csv"))
+            path = export.export_article_inventory(project)
+            return Result(
+                {
+                    "absPath": str(path),
+                    "relPath": path.relative_to(project).as_posix(),
+                    "name": path.name,
+                }
+            )
+
+    @rpc.method("articles.dashboard", Params)
+    def dashboard(params: Params) -> Result:
+        with lock, file_errors():
+            directory = articles_directory(project)
+            output = project / ".auto-note"
+            helpers = output / "helpers"
+            _reject_report_links(project, output, helpers, output / "dashboard.html")
+            settings = load_settings(project)
+            files = _report_articles(directory, settings.article_glob)
+            # The dashboard writer can overwrite an existing helper page.
+            _reject_report_links(project, *helpers.glob("*.html"))
+            path = manual.open_manual_dashboard(
+                directory,
+                pattern=settings.article_glob,
+                append_tags=settings.append_tags_by_default,
+                output_dir=output,
+                open_dashboard=False,
+                open_note=False,
+            )
+            return Result(
+                {
+                    "absPath": str(path),
+                    "relPath": path.relative_to(project).as_posix(),
+                    "count": len(files),
                 }
             )
 

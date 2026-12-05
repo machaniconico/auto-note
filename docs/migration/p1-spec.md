@@ -38,7 +38,8 @@
   | 記事がない、履歴 id がない | `not_found` |
   | `UnicodeDecodeError` | `article_parse` / `encoding` |
   | `yaml.YAMLError` / frontmatter が辞書でない(`ArticleError("Frontmatter must be a mapping.")`)/ 本文が空(`ArticleError("… has no article body.")`)(解析が必須のメソッドだけ) | `article_parse` / `yaml` / `frontmatter` / `empty_body` |
-  | 上の 2 つ以外の `ArticleError` | 対応表にない例外として `internal`(-32603)。`empty_body` に丸めない |
+  | 対象の記事がない(`ArticleError("No markdown files found in …")`、`articles.exportCsv` / `articles.dashboard`) | `validation` / `no_articles` |
+  | 上の 3 つ以外の `ArticleError` | 対応表にない例外として `internal`(-32603)。`empty_body` に丸めない |
   | ハッシュ不一致 | `conflict`、`details = {baseHash, currentHash, currentMtimeMs, currentSizeBytes}`(ファイルがなければ後ろ 3 つは null) |
   | その他の `OSError` | `io`(**新設**、`retryable: true`)。例外: `articles.list` の 1 ファイル単位の失敗は行のエラー(§4)。`articles.get` の自動退避の失敗は get を失敗させない(§6) |
 - 書き込み系(`articles.save/create/duplicate/setStatus/markPublished`、`autosave.write/clear`、`history.restore`)と `articles.get` は、同じ `threading.Lock` の中で実行する(`server.py` はスレッドプールで並行に dispatch する)。外部プロセスとの競合は、ハッシュ確認から置き換えまでの間だけ検出できない(許容)。
@@ -90,7 +91,7 @@ test.pause / test.resume {point: "history.restore"}        -> {ok: true}        
 7. 保存後のファイルから `hash / mtimeMs / sizeBytes / meta / parseError` を返す。`changed` は手順 4 の比較結果。解析できない `text` でも保存は通す。
 - 手順 4 が失敗したら 5 へ進まない(本体は変えない)。上書きしたいときは、フロントが `details.currentHash` を `baseHash` にして再送する。上書きされる側は手順 4 で履歴に残る。
 ## 5. パスの安全性
-すべてのメソッドの `path` に、上から順に適用する。違反は `validation`、ファイルシステムは変えない。`path` を取らない `articles.list` / `articles.create` も、`articles` 自体が symlink なら `validation` / `symlink` を返す(空の一覧にはしない。記事が消えたように見えるため)。
+すべてのメソッドの `path` に、上から順に適用する。違反は `validation`、ファイルシステムは変えない。`path` を取らない `articles.list` / `articles.create` / `articles.exportCsv` / `articles.dashboard` も、`articles` 自体が symlink なら `validation` / `symlink` を返す(空の一覧にはしない。記事が消えたように見えるため)。
 | 順 | reason | 条件 | テストで使う入力 |
 |---|---|---|---|
 | 1 | `malformed` | 空、NUL などの制御文字を含む | `""`、`"articles/a.md\u0000"` |

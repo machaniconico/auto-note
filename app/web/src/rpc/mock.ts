@@ -42,9 +42,9 @@ function entry(text: string): Entry {
 }
 
 /** 偽サイドカーの記事を初期状態に戻す(テスト用)。 */
-export function resetMockArticles(): void {
+export function resetMockArticles({ empty = false } = {}): void {
   drafts.clear();
-  files = new Map([["articles/サンプル記事.md", entry(SAMPLE)]]);
+  files = new Map(empty ? [] : [["articles/サンプル記事.md", entry(SAMPLE)]]);
 }
 resetMockArticles();
 
@@ -91,6 +91,8 @@ const schemas: Record<string, Record<string, Validator>> = {
   "articles.setStatus": { ...hashFields, status: oneOf(...statuses) },
   "articles.markPublished": { ...hashFields, url: optional(string) },
   "articles.copyText": { ...pathFields, part: oneOf("body", "tags", "full") },
+  "articles.exportCsv": {},
+  "articles.dashboard": {},
   "autosave.read": pathFields,
   "autosave.write": textFields,
   "autosave.clear": pathFields,
@@ -256,6 +258,11 @@ function parsedArticle(file: Entry) {
   return parse(file.text);
 }
 
+function articleCount(): number {
+  if (files.size === 0) fail("validation", "記事がありません。", { reason: "no_articles" });
+  return files.size;
+}
+
 function updateStatus(params: Params, status: string, publishedUrl?: string) {
   const path = params.path as string;
   const file = readable(path);
@@ -372,6 +379,21 @@ const methods: Record<string, (params: Record<string, unknown>) => unknown> = {
     const { body, tags, title } = parsedArticle(find(params.path as string));
     if (params.part === "tags") return { text: tags.map((tag) => `#${tag}`).join(" ") };
     return { text: params.part === "full" ? `${title}\n\n${body}` : body };
+  },
+  "articles.exportCsv": () => {
+    articleCount();
+    const date = new Date(now());
+    const pad = (value: number) => String(value).padStart(2, "0");
+    const year = String(date.getFullYear()).padStart(4, "0");
+    const day = `${year}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
+    const time = `${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+    const name = `article-inventory-${day}-${time}.csv`;
+    const relPath = `.auto-note/reports/${name}`;
+    return { absPath: `${hello.projectDir}/${relPath}`, relPath, name };
+  },
+  "articles.dashboard": () => {
+    const relPath = ".auto-note/dashboard.html";
+    return { absPath: `${hello.projectDir}/${relPath}`, relPath, count: articleCount() };
   },
 
   "autosave.write": (params) => {

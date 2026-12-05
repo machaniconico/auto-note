@@ -1,10 +1,12 @@
-//! フロントから「ファイルを開く」「履歴フォルダ」で開いてよいパスの判定。
+//! フロントから開いてよいプロジェクト内のパスの判定。
 //!
 //! opener プラグインの path スコープは静的な glob でしか書けず、別プロジェクトの記事や履歴配下の任意の
 //! ファイルまで許してしまう。そこで path を開く権限はプラグインから外し、起動時のプロジェクトフォルダ
-//! (サイドカーと同じ値)に対する相対パスだけを受け取り、実体パスで次の 2 つに限る。
+//! (サイドカーと同じ値)に対する相対パスだけを受け取り、実体パスで次の場所に限る。
 //!   - `articles/` 直下の `.md` ファイル
 //!   - `.auto-note/history/` 配下のフォルダと `.md` ファイル
+//!   - `.auto-note/dashboard.html`
+//!   - `.auto-note/reports/` 直下の `.csv` ファイル
 
 use std::io;
 use std::path::{self, Component, Path, PathBuf};
@@ -90,13 +92,23 @@ fn resolve_path(project: &Path, canonical: bool, rel: &str) -> Result<PathBuf, R
     };
     let articles = project.join("articles");
     let history = project.join(".auto-note").join("history");
-    let allowed = if target.parent() == Some(articles.as_path()) {
-        target.is_file() && is_md(&target)
-    } else if target.starts_with(&history) {
-        target.is_dir() || (target.is_file() && is_md(&target))
-    } else {
-        false
-    };
+    let allowed =
+        if rel_path.starts_with(".auto-note") && !rel_path.starts_with(".auto-note/history") {
+            let dashboard = Path::new(".auto-note/dashboard.html");
+            let reports = Path::new(".auto-note/reports");
+            target.is_file()
+                && ((rel_path == dashboard && target == project.join(dashboard))
+                    || (rel_path.parent() == Some(reports)
+                        && rel_path.extension().is_some_and(|ext| ext == "csv")
+                        && target.parent() == Some(project.join(reports).as_path())
+                        && target.extension().is_some_and(|ext| ext == "csv")))
+        } else if target.parent() == Some(articles.as_path()) {
+            target.is_file() && is_md(&target)
+        } else if target.starts_with(&history) {
+            target.is_dir() || (target.is_file() && is_md(&target))
+        } else {
+            false
+        };
     if allowed {
         Ok(target)
     } else {
@@ -203,6 +215,92 @@ mod tests {
         ] {
             assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation), "{rel}");
         }
+    }
+
+    #[test]
+    fn allows_dashboard_html() {
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        let rel = ".auto-note/dashboard.html";
+        fs::write(root.join(rel), "<html></html>").unwrap();
+        assert_eq!(resolve_project_path(&root, rel).unwrap(), root.join(rel));
+    }
+
+    #[test]
+    fn allows_report_csv() {
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join(".auto-note/reports")).unwrap();
+        let rel = ".auto-note/reports/x.csv";
+        fs::write(root.join(rel), "file,title").unwrap();
+        assert_eq!(resolve_project_path(&root, rel).unwrap(), root.join(rel));
+    }
+
+    #[test]
+    fn rejects_other_auto_note_files() {
+        let dir = project();
+        fs::create_dir_all(dir.path().join(".auto-note/reports/sub")).unwrap();
+        for rel in [
+            ".auto-note/reports/x.txt",
+            ".auto-note/reports/sub/x.csv",
+            ".auto-note/settings.json",
+            ".auto-note/reports.csv",
+            ".auto-note/other.html",
+        ] {
+            fs::write(dir.path().join(rel), "x").unwrap();
+            assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation), "{rel}");
+        }
+        let directory = ".auto-note/reports/directory.csv";
+        fs::create_dir(dir.path().join(directory)).unwrap();
+        assert_eq!(kind(dir.path(), directory), Some(ErrorKind::Validation));
+    }
+
+    #[test]
+    fn rejects_report_and_dashboard_case_variants_and_extra_extensions() {
+        let dir = project();
+        fs::create_dir(dir.path().join(".auto-note/reports")).unwrap();
+        for rel in [
+            ".auto-note/DASHBOARD.HTML",
+            ".auto-note/reports/x.CSV",
+            ".auto-note/dashboard.html.lnk",
+            ".auto-note/reports/x.csv.exe",
+        ] {
+            fs::write(dir.path().join(rel), "x").unwrap();
+            assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation), "{rel}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_reports_directory_symlink_escape() {
+        let dir = project();
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join("x.csv"), "file,title").unwrap();
+        std::os::unix::fs::symlink(other.path(), dir.path().join(".auto-note/reports")).unwrap();
+        assert_eq!(
+            kind(dir.path(), ".auto-note/reports/x.csv"),
+            Some(ErrorKind::Validation)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_dashboard_symlink_to_article() {
+        let dir = project();
+        let rel = ".auto-note/dashboard.html";
+        std::os::unix::fs::symlink(dir.path().join("articles/a.md"), dir.path().join(rel)).unwrap();
+        assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_dashboard_symlink_escape() {
+        let dir = project();
+        let other = project();
+        let rel = ".auto-note/dashboard.html";
+        fs::write(other.path().join(rel), "<html></html>").unwrap();
+        std::os::unix::fs::symlink(other.path().join(rel), dir.path().join(rel)).unwrap();
+        assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation));
     }
 
     #[test]

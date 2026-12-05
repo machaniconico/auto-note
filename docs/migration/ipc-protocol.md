@@ -78,6 +78,8 @@ error = {"code": <int>, "message": "<日本語>", "data": {
 | `articles.setStatus` | `{path, baseHash, status}` | `ArticleRef` |
 | `articles.markPublished` | `{path, baseHash, url?}` | `ArticleRef` |
 | `articles.copyText` | `{path, part: "body" \| "tags" \| "full"}` | `{text}` |
+| `articles.exportCsv` | `{}` | `{absPath, relPath, name}` |
+| `articles.dashboard` | `{}` | `{absPath, relPath, count}` |
 | `autosave.read` | `{path}` | `Autosave & {text}` |
 | `autosave.write` | `{path, text}` | `{written, cleared, sizeBytes, updatedAtMs}` |
 | `autosave.clear` | `{path}` | `{cleared}` |
@@ -96,6 +98,8 @@ error = {"code": <int>, "message": "<日本語>", "data": {
 - `history.read` / `history.restore` の `id` には、`history.list` が返した `id` をそのまま送る。`/` か `\` を含む id と、`.` / `..` は `validation` / `malformed_id`。一覧にない id は `not_found`。
 - 記事を作る・書き換えるメソッド(`articles.save` / `create` / `duplicate` / `setStatus` / `markPublished`、`history.restore`)は、結果が 4 MiB を超えるなら `validation` / `too_large`(`details.maxBytes`)を返し、ファイルを変えない。
 - `articles.create` の `validation` の reason は `empty_title` / `unknown_template` / `too_large`。`settings.default_status` が不正な値のときは `draft` で作る。
+- `articles.exportCsv` は `.auto-note/reports/` に記事一覧 CSV を出力する。`articles.dashboard` は `.auto-note/dashboard.html` と `.auto-note/helpers/` の補助ページを生成し、`count` に対象記事数を返す。ブラウザで開く処理はフロントエンドが行う。
+- 両メソッドの `relPath` はプロジェクトからの相対パスで、区切りは `/`。対象の記事がない場合は `validation` と `details.reason: "no_articles"` を返す。
 
 ## 5. Rust 側の責務
 - 起動したらすぐ `system.hello` を送る。`protocolVersion` が 1 でなければサイドカーを止め、起動エラーを UI に出す。
