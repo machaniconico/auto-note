@@ -1,14 +1,11 @@
 {
   "identifier": "main",
-  "description": "opener のスコープは静的な glob でしか書けず、実行時のプロジェクトフォルダには絞れない。記事(articles 直下の .md)と履歴フォルダ(.auto-note/history 配下)の形、http(s) の URL に限る。",
+  "description": "ファイル・フォルダは opener の path 権限で開かず、Rust のコマンド open_project_path が起動時のプロジェクトフォルダ内(articles 直下の .md と .auto-note/history 配下)に絞って開く。opener は http(s) の URL だけ。閉じる確認のあとにウィンドウを破棄するため window の destroy を許す。",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
     "core:event:allow-unlisten",
-    {
-      "identifier": "opener:allow-open-path",
-      "allow": [{ "path": "**/articles/*.md" }, { "path": "**/.auto-note/history/**" }]
-    },
+    "core:window:allow-destroy",
     {
       "identifier": "opener:allow-open-url",
       "allow": [{ "url": "https://*" }, { "url": "http://*" }]

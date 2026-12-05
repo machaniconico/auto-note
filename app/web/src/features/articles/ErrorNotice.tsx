@@ -24,7 +24,7 @@ export function ErrorNotice({ error, onRetry }: { error: RpcError; onRetry?: () 
       {error.hint && <p className="notice-hint">{error.hint}</p>}
       <div className="notice-foot">
         <small>ID {error.traceId.slice(0, 8)}</small>
-        {onRetry && (error.retryable || error.kind === "sidecar_restarted") && (
+        {onRetry && (error.retryable || error.kind === "sidecar_restarted" || error.kind === "io") && (
           <Button variant="ghost" onClick={onRetry}>再試行</Button>
         )}
       </div>

@@ -11,6 +11,9 @@ export function Preview({ preview }: { preview: PreviewResult | null }) {
       {preview ? (
         <article className="prose">
           {preview.title && <h1>{preview.title}</h1>}
+          {preview.parseError && preview.bodyMarkdown === null && (
+            <p className="pane-empty">プレビューを表示できません({preview.parseError.message})</p>
+          )}
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[rehypeSanitize]}
@@ -30,9 +33,9 @@ export function Preview({ preview }: { preview: PreviewResult | null }) {
               ),
             }}
           >
-            {preview.bodyMarkdown}
+            {preview.bodyMarkdown ?? ""}
           </ReactMarkdown>
-          {preview.issues.length > 0 && (
+          {preview.issues && preview.issues.length > 0 && (
             <ul className="preview-issues" aria-label="確認事項">
               {preview.issues.map((issue, index) => (
                 <li key={index} data-level={issue.level}>{issue.message}</li>

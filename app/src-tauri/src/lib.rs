@@ -1,5 +1,6 @@
 pub mod error;
 mod jobobject;
+pub mod open_path;
 pub mod rpc;
 pub mod sidecar;
 pub mod supervisor;

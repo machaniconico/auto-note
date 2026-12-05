@@ -1,0 +1,179 @@
+//! フロントから「ファイルを開く」「履歴フォルダ」で開いてよいパスの判定。
+//!
+//! opener プラグインの path スコープは静的な glob でしか書けず、別プロジェクトの記事や履歴配下の任意の
+//! ファイルまで許してしまう。そこで path を開く権限はプラグインから外し、起動時のプロジェクトフォルダ
+//! (サイドカーと同じ値)に対する相対パスだけを受け取り、実体パスで次の 2 つに限る。
+//!   - `articles/` 直下の `.md` ファイル
+//!   - `.auto-note/history/` 配下のフォルダと `.md` ファイル
+
+use std::path::{Component, Path, PathBuf};
+
+use crate::error::{ErrorKind, RpcErrorData};
+
+fn rejected(message: &str) -> RpcErrorData {
+    RpcErrorData::new(ErrorKind::Validation, message, false)
+}
+
+fn is_md(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+/// `rel` をプロジェクトフォルダ基準で実体パスに解決し、開いてよい場所なら返す。
+pub fn resolve_project_path(project: &Path, rel: &str) -> Result<PathBuf, RpcErrorData> {
+    let rel_path = Path::new(rel);
+    if rel.is_empty() || rel.starts_with(['/', '\\']) || rel_path.is_absolute() {
+        return Err(rejected(
+            "プロジェクトフォルダからの相対パスを指定してください",
+        ));
+    }
+    if !rel_path
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(rejected("パスに使えない要素が含まれています"));
+    }
+
+    let project = project.canonicalize().map_err(|_| {
+        RpcErrorData::new(
+            ErrorKind::NotFound,
+            "プロジェクトフォルダが見つかりません",
+            false,
+        )
+    })?;
+    let target = project
+        .join(rel_path)
+        .canonicalize()
+        .map_err(|_| RpcErrorData::new(ErrorKind::NotFound, "ファイルが見つかりません", false))?;
+
+    let articles = project.join("articles");
+    let history = project.join(".auto-note").join("history");
+    let allowed = if target.parent() == Some(articles.as_path()) {
+        target.is_file() && is_md(&target)
+    } else if target.starts_with(&history) {
+        target.is_dir() || (target.is_file() && is_md(&target))
+    } else {
+        false
+    };
+    if allowed {
+        Ok(target)
+    } else {
+        Err(rejected("このアプリからは開けない場所です"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn project() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("articles")).unwrap();
+        fs::create_dir_all(dir.path().join(".auto-note/history/a")).unwrap();
+        fs::write(dir.path().join("articles/a.md"), "x").unwrap();
+        fs::write(dir.path().join("articles/run.sh"), "x").unwrap();
+        fs::write(dir.path().join(".auto-note/history/a/r.md"), "x").unwrap();
+        fs::write(dir.path().join(".auto-note/history/a/r.exe"), "x").unwrap();
+        fs::write(dir.path().join("secret.md"), "x").unwrap();
+        dir
+    }
+
+    fn kind(project: &Path, rel: &str) -> Option<ErrorKind> {
+        resolve_project_path(project, rel)
+            .err()
+            .map(|error| error.kind)
+    }
+
+    #[test]
+    fn review_f11_allows_articles_and_history_only() {
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        assert_eq!(
+            resolve_project_path(dir.path(), "articles/a.md").unwrap(),
+            root.join("articles/a.md")
+        );
+        assert!(resolve_project_path(dir.path(), ".auto-note/history/a").is_ok());
+        assert!(resolve_project_path(dir.path(), ".auto-note/history/a/r.md").is_ok());
+        for rel in [
+            "articles/run.sh",
+            ".auto-note/history/a/r.exe",
+            "secret.md",
+            "articles",
+            ".auto-note",
+        ] {
+            assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation), "{rel}");
+        }
+    }
+
+    #[test]
+    fn review_f11_rejects_traversal_and_absolute_paths() {
+        let dir = project();
+        let outside = dir.path().join("secret.md");
+        for rel in [
+            "articles/../secret.md",
+            "../secret.md",
+            "./articles/a.md",
+            "",
+            "/etc/passwd",
+            "\\articles\\a.md",
+            outside.to_str().unwrap(),
+            dir.path().join("articles/a.md").to_str().unwrap(),
+        ] {
+            assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation), "{rel}");
+        }
+    }
+
+    #[test]
+    fn review_f11_rejects_paths_outside_the_project() {
+        let dir = project();
+        let other = project();
+        fs::create_dir_all(dir.path().join("sub")).unwrap();
+        // 別プロジェクトの記事・存在しないファイルは開けない
+        let rel = format!(
+            "sub/../../{}/articles/a.md",
+            other.path().file_name().unwrap().to_str().unwrap()
+        );
+        assert_eq!(kind(dir.path(), &rel), Some(ErrorKind::Validation));
+        assert_eq!(
+            kind(dir.path(), "articles/missing.md"),
+            Some(ErrorKind::NotFound)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn review_f11_rejects_symlinks_leaving_the_allowed_folders() {
+        let dir = project();
+        let other = project();
+        std::os::unix::fs::symlink(
+            other.path().join("articles/a.md"),
+            dir.path().join("articles/link.md"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            dir.path().join("secret.md"),
+            dir.path().join("articles/secret.md"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            other.path().join(".auto-note"),
+            dir.path().join(".auto-note/history/b"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            other.path().join("articles"),
+            dir.path().join("articles/dir.md"),
+        )
+        .unwrap();
+        for rel in [
+            "articles/link.md",
+            "articles/secret.md",
+            ".auto-note/history/b",
+            ".auto-note/history/b/history/a/r.md",
+            "articles/dir.md/a.md",
+        ] {
+            assert_eq!(kind(dir.path(), rel), Some(ErrorKind::Validation), "{rel}");
+        }
+    }
+}

@@ -1,4 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter, type RouterHistory } from "@tanstack/react-router";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useStore } from "zustand";
 import { Button } from "@/components/ui/button";
@@ -39,6 +42,8 @@ export function ArticlesPage() {
   const error = useStore(store, (state) => state.error);
   const unreadable = useStore(store, (state) => state.unreadable);
   const saving = useStore(store, (state) => state.saving);
+  const busy = useStore(store, (state) => state.busy);
+  const loadFailed = useStore(store, (state) => state.loadFailed);
   const autosaveFailed = useStore(store, (state) => state.autosaveFailed);
   const dirty = isDirty({ doc, text });
 
@@ -83,9 +88,41 @@ export function ArticlesPage() {
     };
   }, []);
 
-  // ウィンドウを閉じる操作は未保存の間だけ止める。
+  // 別のルートへの移動は、未保存なら退避してから保存・破棄・キャンセルを確認する。
+  const router = useRouter({ warn: false }) as { history: RouterHistory } | null;
   useEffect(() => {
-    if (!dirty) return;
+    if (!router) return;
+    return router.history.block({
+      blockerFn: async () => !(await store.getState().requestLeave()),
+      enableBeforeUnload: false,
+    });
+  }, [router, store]);
+
+  // ウィンドウを閉じる操作も同じ確認を出す。Tauri ではウィンドウの閉じる要求を止めて確認し、離れてよければ破棄する。
+  useEffect(() => {
+    if (!isTauri()) return;
+    const window = getCurrentWindow();
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void window
+      .onCloseRequested(async (event) => {
+        if (!isDirty(store.getState())) return;
+        event.preventDefault();
+        if (await store.getState().requestLeave()) await window.destroy();
+      })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [store]);
+
+  // Tauri 外(ブラウザ開発時)はページを離れる操作を未保存の間だけ止める。
+  useEffect(() => {
+    if (!dirty || isTauri()) return;
     const guard = (event: BeforeUnloadEvent) => {
       event.preventDefault();
     };
@@ -217,7 +254,14 @@ export function ArticlesPage() {
       </section>
 
       <section className="pane editor-pane" aria-label="編集">
-        {error && <ErrorNotice error={error} />}
+        {error && loadFailed ? (
+          <div className="load-failed">
+            <p>記事を読み込めませんでした。「再試行」でもう一度読み込みます。</p>
+            <ErrorNotice error={error} onRetry={() => { void store.getState().retryLoad(); }} />
+          </div>
+        ) : (
+          error && <ErrorNotice error={error} />
+        )}
         {actionError && <ErrorNotice error={actionError} />}
         {unreadable && <div role="alert" className="notice notice-error"><p>{unreadable}</p></div>}
         {doc ? (
@@ -262,6 +306,8 @@ export function ArticlesPage() {
               lang="ja"
               spellCheck={false}
               value={text}
+              readOnly={busy !== null}
+              aria-busy={busy !== null}
               onChange={(event) => { store.getState().setText(event.target.value); }}
               onCompositionStart={() => { composing.current = true; }}
               onCompositionEnd={(event) => {
@@ -305,7 +351,25 @@ export function ArticlesPage() {
             </>
           }
         >
-          <p>別の記事を開く前に、編集中の内容を保存しますか。破棄しても自動退避は残り、次に開いたときに復元できます。</p>
+          <p>別の記事を開く前に、編集中の内容を保存しますか。</p>
+          <DiscardNote autosaveFailed={dialog.autosaveFailed} />
+        </Dialog>
+      )}
+
+      {dialog?.kind === "leave" && (
+        <Dialog
+          title="未保存の変更があります"
+          onCancel={() => { store.getState().dismiss(); }}
+          actions={
+            <>
+              <Button variant="ghost" onClick={() => { store.getState().dismiss(); }}>キャンセル</Button>
+              <Button variant="ghost" onClick={() => { store.getState().leaveDiscard(); }}>破棄</Button>
+              <Button onClick={() => { void store.getState().leaveSave(); }}>保存</Button>
+            </>
+          }
+        >
+          <p>この画面を離れる前に、編集中の内容を保存しますか。</p>
+          <DiscardNote autosaveFailed={dialog.autosaveFailed} />
         </Dialog>
       )}
 
@@ -370,6 +434,17 @@ export function ArticlesPage() {
 
       {creating && <CreateDialog onCreate={create} onCancel={() => { setCreating(false); }} />}
     </div>
+  );
+}
+
+/** 破棄したときに戻せるかどうか。自動退避に失敗していたら、戻せないことを強く知らせる。 */
+function DiscardNote({ autosaveFailed }: { autosaveFailed: boolean }) {
+  return autosaveFailed ? (
+    <p role="alert" className="notice notice-error">
+      自動退避に失敗しました。破棄すると編集中の内容は復元できず、失われます。
+    </p>
+  ) : (
+    <p>破棄しても自動退避は残り、次に開いたときに復元できます。</p>
   );
 }
 

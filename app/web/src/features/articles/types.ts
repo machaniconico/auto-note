@@ -7,7 +7,8 @@ export interface ParseError {
 }
 
 export interface ListError {
-  reason: ParseError["reason"] | "encoding" | "too_large" | "unsupported_location";
+  /** io は一覧で読めなかった行。読み取り不可とは扱わず、選ぶと get を試す */
+  reason: ParseError["reason"] | "encoding" | "too_large" | "unsupported_location" | "io";
   message: string;
 }
 
@@ -59,11 +60,12 @@ export type ArticleGet = ArticleRef & {
 
 export type SaveResult = ArticleRef & { changed: boolean; parseError: ParseError | null };
 
+/** 本文が空など解析できなかったときは、parseError 以外が null になる。 */
 export interface PreviewResult {
-  title: string;
-  bodyMarkdown: string;
-  tags: string[];
-  issues: { level: string; message: string }[];
+  title: string | null;
+  bodyMarkdown: string | null;
+  tags: string[] | null;
+  issues: { level: string; message: string }[] | null;
   parseError: ParseError | null;
 }
 
