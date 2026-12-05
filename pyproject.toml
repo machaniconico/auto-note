@@ -19,6 +19,8 @@ browser = [
 images = [
   "Pillow>=10.0.0",
 ]
+sidecar = ["pydantic>=2.7"]
+dev = ["pytest", "ruff", "mypy", "pydantic>=2.7"]
 
 [project.scripts]
 auto-note = "auto_note.__main__:main"
@@ -28,3 +30,20 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+include = ["src/auto_note/api/**/*.py", "tests/api/**/*.py"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "BLE001", "TID251", "T201"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"tkinter".msg = "サイドカーでは tkinter を使用できません。"
+"auto_note.gui".msg = "サイドカーでは auto_note.gui を使用できません。"
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/auto_note/api"]
+strict = true

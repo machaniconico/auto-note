@@ -1,0 +1,231 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --font-sans: "Yu Gothic UI", "BIZ UDPGothic", "Noto Sans JP", system-ui;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+}
+
+:root {
+  color-scheme: light;
+  --background: #f8f9f5;
+  --sidebar: #edf0e9;
+  --foreground: #202a26;
+  --card: #fff;
+  --primary: #186353;
+  --primary-foreground: #fff;
+  --accent: #dbe9e0;
+  --accent-foreground: #174c40;
+  --muted-foreground: #54635b;
+  --border: #cfd8d0;
+  --ring: #186353;
+  --success: #247c55;
+  --waiting: #936419;
+  --danger: #9f2b38;
+  --danger-surface: #fae6e8;
+  --density: 1;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #181e1b;
+  --sidebar: #202923;
+  --foreground: #eaf0eb;
+  --card: #232c26;
+  --primary: #9bdbbd;
+  --primary-foreground: #182e24;
+  --accent: #304b3c;
+  --accent-foreground: #d2f2e0;
+  --muted-foreground: #aabbb0;
+  --border: #3e5046;
+  --ring: #9bdbbd;
+  --success: #80ce9e;
+  --waiting: #e6be74;
+  --danger: #ffb5bb;
+  --danger-surface: #542b31;
+}
+
+:root[data-density="compact"] { --density: 0.8; }
+:root[data-density="standard"] { --density: 1; }
+:root[data-density="comfortable"] { --density: 1.2; }
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.shell {
+  display: grid;
+  grid-template-columns: clamp(8rem, 23vw, 14.5rem) minmax(0, 1fr);
+  min-block-size: 100dvb;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(1rem, 3vw, 2rem);
+  background: var(--sidebar);
+  border-inline-end: 1px solid var(--border);
+  padding: calc(1.25rem * var(--density)) clamp(0.65rem, 1.75vw, 1.25rem);
+}
+
+.brand {
+  padding-inline: 0.7rem;
+  font-weight: 750;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+}
+
+.sidebar nav {
+  display: grid;
+  gap: calc(0.15rem * var(--density));
+}
+
+.sidebar nav a {
+  display: flex;
+  align-items: center;
+  min-block-size: max(2.75rem, calc(2.75rem * var(--density)));
+  padding-inline: 0.7rem;
+  border-radius: 0.375rem;
+  font-size: 0.94rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.sidebar nav a:is(:hover, [aria-current="page"]) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.sidebar nav a[aria-current="page"] { font-weight: 700; }
+
+.appearance {
+  display: grid;
+  gap: calc(0.8rem * var(--density));
+  margin-block-start: auto;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 1rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+
+.theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.15rem;
+  margin-block-start: 0.35rem;
+}
+
+.theme-option {
+  padding-inline: 0.15rem;
+  font-size: inherit;
+}
+
+.theme-option[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.density-field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.density-field select {
+  min-block-size: 2.75rem;
+  inline-size: 100%;
+  padding-inline: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--card);
+  color: var(--foreground);
+  cursor: pointer;
+}
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.page {
+  padding: calc(clamp(1.25rem, 4vw, 3.25rem) * var(--density));
+}
+
+.page h1 {
+  margin-block-end: calc(1.35rem * var(--density));
+  font-size: clamp(1.5rem, 3vw, 2.1rem);
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.empty-state {
+  display: grid;
+  min-block-size: calc(9rem * var(--density));
+  max-inline-size: 48rem;
+  place-items: center;
+  padding: 1rem;
+  color: var(--muted-foreground);
+}
+
+.status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 1.25rem;
+  row-gap: 0.25rem;
+  min-block-size: 2.75rem;
+  margin-block-start: auto;
+  padding: 0.5rem clamp(1.25rem, 4vw, 3.25rem);
+  border-block-start: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 0.83rem;
+}
+
+.status-connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--foreground);
+}
+
+.status-dot {
+  inline-size: 0.55rem;
+  block-size: 0.55rem;
+  border-radius: 50%;
+  background: var(--waiting);
+}
+
+.status-dot[data-status="connected"] { background: var(--success); }
+.status-dot[data-status="disconnected"] { background: var(--danger); }
+.status-version { font-variant-numeric: tabular-nums; }
+
+.fatal-banner {
+  padding: 0.8rem clamp(1.25rem, 4vw, 3.25rem);
+  background: var(--danger-surface);
+  color: var(--danger);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .theme-options { grid-template-columns: 1fr; }
+  .theme-option { justify-content: flex-start; padding-inline: 0.45rem; }
+}

@@ -1,0 +1,249 @@
+id,tab,label,handler,kind,phase,api_method,status,note
+new_article,ホーム,新規記事,new_article,button,P1,articles.create,todo,ボタン+ショートカット+パレットから呼ばれる; ショートカット <Control-n>
+show_command_palette,ホーム,コマンド検索,show_command_palette,button,P1,,todo,ボタン+ショートカット+イベントから呼ばれる; ショートカット <Control-k>; UI内で完結(RPC不要の見込み)
+clear_article_filters,記事,絞り込み解除,clear_article_filters,button,P1,articles.list,todo,
+copy_selected,記事,本文コピー,copy_selected,button,P1,articles.getBody,todo,ボタン+ショートカット+パレットから呼ばれる; ショートカット <Control-Shift-C>; ボタン表記: 本文コピー / 本文 / 全文 / タグ
+duplicate_selected_article_action,記事,複製,duplicate_selected_article_action,button,P1,articles.duplicate,todo,ボタン+パレットの両方; パレット表記: 記事を複製
+export_inventory_action,記事,CSV出力,export_inventory_action,button,P1,articles.exportCsv,todo,ボタン+パレットの両方; パレット表記: 記事CSV出力; ボタン表記: CSV出力 / 記事CSV出力; 他タブにも配置: ヘルプ
+mark_published,記事,公開済みにする,mark_published,button,P1,articles.setStatus,todo,ボタン表記: 公開済みにする / 選択記事を公開済みにする; 他タブにも配置: 予定
+on_editor_modified,記事,エディタ変更(未保存フラグ),on_editor_modified,event,P1,,todo,イベント: <<Modified>>; UI内で完結(RPC不要の見込み)
+on_select_article,記事,記事一覧の選択,on_select_article,event,P1,articles.get,todo,イベント: <<TreeviewSelect>>
+open_dashboard,記事,ダッシュボード,open_dashboard,button,P1,articles.openDashboard,todo,
+open_selected_file,記事,ファイルを開く,open_selected_file,button,P1,articles.openFile,todo,ボタン表記: ファイルを開く / 外部で開く
+open_selected_history_folder,記事,履歴フォルダ,open_selected_history_folder,button,P1,articles.openHistoryFolder,todo,
+refresh_articles,記事,記事一覧の絞り込み入力・状態フィルタ,refresh_articles,event,P1,articles.list,todo,
+reload_editor,記事,再読込,reload_editor,button,P1,articles.get,todo,
+restore_selected_history,記事,履歴復元,restore_selected_history,button,P1,articles.restoreHistory,todo,ボタン+イベントの両方; ボタン表記: 履歴復元 / 復元
+save_editor,記事,保存,save_editor,button,P1,articles.save,todo,ボタン+ショートカットの両方; ショートカット <Control-s>
+save_status,記事,保存,save_status,button,P1,articles.setStatus,todo,
+show_autosave_dialog,記事,自動退避,show_autosave_dialog,button,P1,autosave.list,todo,ボタン+パレットの両方; ボタン表記: 自動退避 / 復元して編集 / 削除
+show_selected_history,記事,保存履歴,show_selected_history,button,P1,articles.history,todo,
+_bind_mousewheel,global,スクロール領域に入るとホイールを有効化,_bind_mousewheel,event,P1,,todo,イベント: <Enter>; UI内で完結(RPC不要の見込み)
+_initial_refresh,global,起動直後の初回読み込み,_initial_refresh,timer,P1,articles.list,todo,
+_on_body_configure,global,スクロール領域のサイズ変更,_on_body_configure,event,P1,,todo,イベント: <Configure>; UI内で完結(RPC不要の見込み)
+_on_canvas_configure,global,スクロール領域の幅追従,_on_canvas_configure,event,P1,,todo,イベント: <Configure>; UI内で完結(RPC不要の見込み)
+_on_mousewheel,global,マウスホイールでスクロール,_on_mousewheel,event,P1,,todo,"イベント: <MouseWheel>,<Button-4>,<Button-5>; UI内で完結(RPC不要の見込み)"
+_on_notebook_tab_changed,global,タブ切替,_on_notebook_tab_changed,event,P1,,todo,イベント: <<NotebookTabChanged>>; UI内で完結(RPC不要の見込み)
+_unbind_mousewheel,global,スクロール領域を出るとホイールを無効化,_unbind_mousewheel,event,P1,,todo,イベント: <Leave>; UI内で完結(RPC不要の見込み)
+ask_article_template,global,記事テンプレート選択ダイアログ,ask_article_template,button,P1,articles.templates,todo,ボタン+イベントの両方; ボタン表記: 作成へ進む / キャンセル
+autosave_editor_loop,global,自動退避の定期保存,autosave_editor_loop,timer,P1,autosave.save,todo,
+notify,global,起動時の通知表示,notify,timer,P1,,todo,UI内で完結(RPC不要の見込み)
+offer_autosave_restore,global,記事選択後の自動退避の復元提案,offer_autosave_restore,timer,P1,autosave.offerRestore,todo,
+on_close,global,ウィンドウを閉じる,on_close,event,P1,app.close,todo,イベント: WM_DELETE_WINDOW
+refresh_all,global,更新,refresh_all,button,P1,articles.list,todo,ボタン+ショートカット+パレットから呼ばれる; ショートカット <F5>
+review_all_to_tab,ホーム,記事レビュー,review_all_to_tab,button,P2,review.all,todo,ボタン+パレットの両方; パレット表記: レビュー一覧
+run_check_all,ホーム,全体チェック,run_check_all,button,P2,check.all,todo,ボタン+パレットの両方; 他タブにも配置: 記事・チェック
+check_images_selected,記事,画像チェック,check_images_selected,button,P2,images.check,todo,
+check_selected,記事,選択記事チェック,check_selected,button,P2,check.article,todo,
+edit_article_metadata,記事,メタ編集,edit_article_metadata,button,P2,articles.updateMeta,todo,ボタン+パレットの両方; ボタン表記: メタ編集 / 保存
+generate_publish_ready_helper_action,記事,HTML確認,generate_publish_ready_helper_action,button,P2,publishReady.generateHelper,todo,
+improvement_plan_selected_to_tab,記事,改善プラン,improvement_plan_selected_to_tab,button,P2,review.improvementPlan,todo,ボタン+パレットの両方; 他タブにも配置: チェック
+insert_image_into_editor,記事,画像挿入,insert_image_into_editor,button,P2,images.insert,todo,
+mark_selected_publish_ready,記事,準備OK,mark_selected_publish_ready,button,P2,publishReady.mark,todo,
+on_select_publish_ready_item,記事,投稿準備一覧の選択,on_select_publish_ready_item,event,P2,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+publish_queue_to_tab,記事,投稿キュー,publish_queue_to_tab,button,P2,publishReady.queue,todo,ボタン+パレットの両方; 他タブにも配置: ホーム・診断・ヘルプ
+publish_ready_selected_to_tab,記事,投稿準備,publish_ready_selected_to_tab,button,P2,publishReady.check,todo,ボタン+パレットの両方; ボタン表記: 投稿準備 / 詳細 / 選択投稿準備; 他タブにも配置: チェック
+refresh_publish_ready_panel_action,記事,更新,refresh_publish_ready_panel_action,button,P2,publishReady.list,todo,
+run_article_focus_next_action,記事,次を確認,run_article_focus_next_action,button,P2,publishReady.runNext,todo,
+run_selected_publish_ready_action,記事,次を実行,run_selected_publish_ready_action,button,P2,publishReady.runNext,todo,
+_set_check_text,チェック,クリア,_set_check_text,button,P2,,todo,UI内で完結(RPC不要の見込み)
+check_images_all,チェック,画像チェック,check_images_all,button,P2,images.checkAll,todo,ボタン+パレットの両方
+check_selected_to_tab,チェック,選択記事チェック,check_selected_to_tab,button,P2,check.article,todo,
+improvement_plan_selected_review_to_tab,チェック,改善プラン,improvement_plan_selected_review_to_tab,button,P2,review.improvementPlan,todo,
+mark_selected_review_ready,チェック,準備OKにする,mark_selected_review_ready,button,P2,publishReady.mark,todo,
+on_select_review_detail,チェック,レビュー詳細一覧の選択,on_select_review_detail,event,P2,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+on_select_review_item,チェック,レビュー一覧の選択,on_select_review_item,event,P2,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+open_selected_review_article_editor,チェック,本文を編集,open_selected_review_article_editor,button,P2,,todo,ボタン表記: 本文を編集 / 記事を編集; UI内で完結(RPC不要の見込み)
+publish_ready_selected_review_to_tab,チェック,投稿準備,publish_ready_selected_review_to_tab,button,P2,publishReady.check,todo,
+refresh_review_panel_action,チェック,レビュー更新,refresh_review_panel_action,button,P2,review.all,todo,
+review_selected_from_review_panel,チェック,選択レビュー,review_selected_from_review_panel,button,P2,review.article,todo,
+run_action_plan_to_check_tab,チェック,アクションプラン,run_action_plan_to_check_tab,button,P2,review.actionPlan,todo,
+run_quality_to_tab,診断,品質チェック,run_quality_to_tab,button,P2,quality.run,todo,ボタン+パレットの両方
+review_selected_to_tab,global,選択レビュー,review_selected_to_tab,palette,P2,review.article,todo,
+cancel_scheduled_auto_publish,ホーム,予約公開を中止,cancel_scheduled_auto_publish,button,P3,publish.cancelScheduled,todo,ボタン+パレットの両方
+export_published_history_action,ホーム,公開実績CSV,export_published_history_action,button,P3,publish.exportHistory,todo,ボタン+パレットの両方
+show_published_history_action,ホーム,公開実績,show_published_history_action,button,P3,publish.history,todo,ボタン+パレットの両方
+batch_post_to_browser_action,記事,ブラウザで一括公開,batch_post_to_browser_action,button,P3,publish.batch,todo,ボタン+パレットの両方
+dry_run_to_browser_action,記事,ブラウザでドライラン,dry_run_to_browser_action,button,P3,publish.dryRun,todo,ボタン+パレットの両方
+open_helper,記事,投稿ヘルパー,open_helper,button,P3,publish.openHelper,todo,ボタン+ショートカット+パレットから呼ばれる; ショートカット <Control-Return>; ボタン表記: 投稿ヘルパー / 投稿ヘルパーを開く; 他タブにも配置: ホーム
+open_note_login_action,記事,ログイン,open_note_login_action,button,P3,publish.login,todo,ボタン+パレットの両方; パレット表記: noteログイン; ボタン表記: ログイン / noteログイン; 他タブにも配置: ヘルプ
+post_to_browser_action,記事,ブラウザで下書き作成,post_to_browser_action,button,P3,publish.postToBrowser,todo,ボタン+パレットの両方; ボタン表記: ブラウザで下書き作成 / ブラウザで公開
+show_note_login_safety_action,ヘルプ,ログイン安全ガイド,show_note_login_safety_action,button,P3,publish.loginSafetyGuide,todo,ボタン+パレットの両方; ボタン表記: ログイン安全ガイド / ログイン安全; 他タブにも配置: ホーム
+_check_scheduled_publish,global,予約自動公開の時刻監視,_check_scheduled_publish,timer,P3,publish.checkScheduled,todo,
+_poll_browser_post_worker,global,ブラウザ公開ワーカーの進捗ポーリング,_poll_browser_post_worker,timer,P3,job.progress,todo,
+_record_browser_event,global,ブラウザ公開の進捗イベント受信,_record_browser_event,event,P3,job.progress,todo,
+_render_home_quick_actions,ホーム,ホームのクイック検索入力,_render_home_quick_actions,event,P4,home.quickActions,todo,
+cleanup_starter_pack_action,ホーム,スターター整理,cleanup_starter_pack_action,button,P4,firstRun.cleanupStarterPack,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+clear_home_quick_filter,ホーム,解除,clear_home_quick_filter,button,P4,,todo,UI内で完結(RPC不要の見込み)
+copy_home_operation_summary_action,ホーム,要約コピー,copy_home_operation_summary_action,button,P4,home.copyHomeOperationSummary,todo,ボタン+パレットの両方; パレット表記: 運用要約コピー
+copy_selected_home_action_command,ホーム,CLIコピー,copy_selected_home_action_command,button,P4,home.copySelectedHomeActionCommand,todo,
+copy_selected_home_report_path_action,ホーム,パスコピー,copy_selected_home_report_path_action,button,P4,home.copySelectedHomeReportPath,todo,
+create_practice_article_action,ホーム,練習記事作成,create_practice_article_action,button,P4,firstRun.createPracticeArticle,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+create_starter_pack_action,ホーム,スターター一式,create_starter_pack_action,button,P4,firstRun.createStarterPack,todo,ボタン+パレットの両方; ボタン表記: スターター一式 / スターター; 他タブにも配置: 初回・診断・ヘルプ
+export_calendar_action,ホーム,ICS出力,export_calendar_action,button,P4,schedule.exportIcs,todo,ボタン+パレットの両方; パレット表記: 予定ICS出力; ボタン表記: ICS出力 / 予定ICS出力; 他タブにも配置: 予定・診断・ヘルプ
+on_select_home_action_step,ホーム,ホームの作業手順一覧の選択,on_select_home_action_step,event,P4,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+on_select_home_report,ホーム,ホームのレポート一覧の選択,on_select_home_report,event,P4,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+open_home_first_run_status,ホーム,初回を開く,open_home_first_run_status,button,P4,home.openHomeFirstRunStatus,todo,
+open_home_progress_stage,ホーム,開く,open_home_progress_stage,button,P4,home.openHomeProgressStage,todo,ボタン+パレットの両方; パレット表記: 作業進行: 初回 / 作業進行: 記事 / 作業進行: 仕上げ
+open_selected_home_report_location_action,ホーム,場所,open_selected_home_report_location_action,button,P4,home.openSelectedHomeReportLocation,todo,
+refresh_home,ホーム,更新,refresh_home,button,P4,home.refresh,todo,
+run_action_plan_to_tab,ホーム,詳細,run_action_plan_to_tab,button,P4,home.actionPlan,todo,ボタン+パレットの両方; パレット表記: アクションプラン; ボタン表記: 詳細 / アクションプラン
+run_first_run_to_tab,ホーム,再チェック,run_first_run_to_tab,button,P4,firstRun.check,todo,ボタン+パレットの両方; パレット表記: 初回チェック; ボタン表記: 再チェック / 初回チェック; 他タブにも配置: 初回・診断・ヘルプ
+run_home_primary_action,ホーム,run_home_primary_action,run_home_primary_action,button,P4,home.runHomePrimary,todo,
+run_overview_to_tab,ホーム,運用サマリー,run_overview_to_tab,button,P4,home.overview,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+run_selected_home_action_step,ホーム,選択を実行,run_selected_home_action_step,button,P4,home.runSelectedHomeActionStep,todo,
+save_home_operation_summary_action,ホーム,要約保存,save_home_operation_summary_action,button,P4,home.saveHomeOperationSummary,todo,ボタン+パレットの両方; パレット表記: 運用要約保存
+show_selected_home_report_action,ホーム,表示,show_selected_home_report_action,button,P4,home.showSelectedHomeReport,todo,ボタン+イベントの両方
+show_setup_wizard,ホーム,セットアップウィザード,show_setup_wizard,button,P4,firstRun.wizard,todo,ボタン+パレット+イベントから呼ばれる; ボタン表記: セットアップウィザード / セットアップ / 設定を保存 / 閉じる; 他タブにも配置: 設定・ヘルプ
+copy_selected_first_run_cli,初回,CLIをコピー,copy_selected_first_run_cli,button,P4,,todo,UI内で完結(RPC不要の見込み)
+on_select_first_run_item,初回,初回チェック一覧の選択,on_select_first_run_item,event,P4,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+run_selected_first_run_action,初回,この項目を実行,run_selected_first_run_action,button,P4,firstRun.runItem,todo,
+show_first_run_text,初回,診断テキスト,show_first_run_text,button,P4,firstRun.check,todo,ボタン表記: 診断テキスト / 診断テキストで見る
+toggle_first_run_action_filter,初回,要対応だけ,toggle_first_run_action_filter,button,P4,,todo,UI内で完結(RPC不要の見込み)
+clear_schedule,記事,予定削除,clear_schedule,button,P4,schedule.clear,todo,
+save_schedule,記事,予定保存,save_schedule,button,P4,schedule.save,todo,ボタン表記: 予定保存 / 選択記事を予定にする; 他タブにも配置: 予定
+add_idea_dialog,アイデア,追加,add_idea_dialog,button,P4,ideas.add,todo,
+promote_selected_idea,アイデア,記事にする,promote_selected_idea,button,P4,ideas.promote,todo,
+refresh_ideas,アイデア,更新,refresh_ideas,button,P4,ideas.list,todo,
+show_ideas_text,アイデア,一覧テキスト表示,show_ideas_text,button,P4,ideas.list,todo,
+refresh_schedule,予定,更新,refresh_schedule,button,P4,schedule.list,todo,
+_do_refresh_home,global,ホーム再描画(遅延実行),_do_refresh_home,timer,P4,home.refresh,todo,
+_poll_home_refresh_worker,global,ホーム再読み込みワーカーのポーリング,_poll_home_refresh_worker,timer,P4,job.progress,todo,
+_select_home_progress_tab,global,作業進行の対象タブへ移動,_select_home_progress_tab,button,P4,,todo,UI内で完結(RPC不要の見込み)
+show_onboarding_if_needed,global,起動後のオンボーディング表示,show_onboarding_if_needed,timer,P4,firstRun.onboarding,todo,
+clear_gui_log_action,ホーム,ログクリア,clear_gui_log_action,button,P5,diagnostics.clearGuiLog,todo,ボタン+パレットの両方; パレット表記: GUIログクリア; ボタン表記: ログクリア / GUIログクリア; 他タブにも配置: 診断・ヘルプ
+create_backup_action,ホーム,バックアップ作成,create_backup_action,button,P5,backup.create,todo,ボタン+パレットの両方; 他タブにも配置: 診断
+open_gui_log_folder_action,ホーム,場所,open_gui_log_folder_action,button,P5,diagnostics.openGuiLogFolder,todo,ボタン+パレットの両方; パレット表記: GUIログ場所; ボタン表記: 場所 / GUIログ場所; 他タブにも配置: 診断・ヘルプ
+run_home_release_check_action,ホーム,run_home_release_check_action,run_home_release_check_action,button,P5,diagnostics.runHomeReleaseCheck,todo,
+run_home_support_next_action,ホーム,run_home_support_next_action,run_home_support_next_action,button,P5,support.runHomeSupportNext,todo,
+run_preflight_create_release_to_tab,ホーム,release,run_preflight_create_release_to_tab,button,P5,diagnostics.runPreflightCreateRelease,todo,ボタン+パレットの両方; パレット表記: 出荷ZIP作成; ボタン表記: release / 出荷ZIP作成; 他タブにも配置: 診断・ヘルプ
+run_preflight_to_tab,ホーム,出荷前チェック,run_preflight_to_tab,button,P5,diagnostics.runPreflight,todo,ボタン+パレットの両方; 他タブにも配置: 診断
+run_quickstart_to_tab,ホーム,クイック確認,run_quickstart_to_tab,button,P5,diagnostics.runQuickstart,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+run_readiness_to_tab,ホーム,準備度確認,run_readiness_to_tab,button,P5,diagnostics.runReadiness,todo,ボタン+パレットの両方; ボタン表記: 準備度確認 / 準備度; 他タブにも配置: 診断
+run_recovery_kit_to_tab,ホーム,復旧セット,run_recovery_kit_to_tab,button,P5,diagnostics.runRecoveryKit,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+run_release_check_full_action,ホーム,full,run_release_check_full_action,button,P5,diagnostics.runReleaseCheckFull,todo,ボタン+パレットの両方; パレット表記: 販売前一括チェック; ボタン表記: full / 一括チェック / 販売前一括チェック; 他タブにも配置: 診断
+run_repair_to_tab,ホーム,自動修復,run_repair_to_tab,button,P5,diagnostics.runRepair,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+run_troubleshoot_to_tab,ホーム,トラブル診断,run_troubleshoot_to_tab,button,P5,diagnostics.runTroubleshoot,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+show_gui_log_action,ホーム,ログ確認,show_gui_log_action,button,P5,diagnostics.showGuiLog,todo,ボタン+パレットの両方; パレット表記: GUIログ表示; ボタン表記: ログ確認 / GUIログ表示; 他タブにも配置: 診断・ヘルプ
+show_support_send_panel_action,ホーム,サポート送付,show_support_send_panel_action,button,P5,support.showSupportSendPanel,todo,
+create_self_test_report_action,初回,セルフテスト保存,create_self_test_report_action,button,P5,selftest.saveReport,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+save_app_settings,設定,保存,save_app_settings,button,P5,settings.save,todo,
+copy_display_diagnostics_action,診断,表示診断コピー,copy_display_diagnostics_action,button,P5,diagnostics.copyDisplayDiagnostics,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+copy_gui_log_action,診断,GUIログコピー,copy_gui_log_action,button,P5,diagnostics.copyGuiLog,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+copy_latest_diagnostic_report_path_action,診断,診断ZIPパス,copy_latest_diagnostic_report_path_action,button,P5,diagnostics.copyLatestDiagnosticReportPath,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+create_diagnostic_report_action,診断,診断レポート,create_diagnostic_report_action,button,P5,diagnostics.createDiagnosticReport,todo,ボタン+パレットの両方; パレット表記: 診断レポート作成; ボタン表記: 診断レポート / 診断レポート作成; 他タブにも配置: ヘルプ
+create_release_action,診断,配布ZIP作成,create_release_action,button,P5,diagnostics.createRelease,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+inspect_backup_action,診断,バックアップ確認,inspect_backup_action,button,P5,backup.inspect,todo,ボタン+パレットの両方
+open_gui_log,診断,ログを開く,open_gui_log,button,P5,diagnostics.openGuiLog,todo,
+open_latest_diagnostic_report_location_action,診断,診断ZIP場所,open_latest_diagnostic_report_location_action,button,P5,diagnostics.openLatestDiagnosticReportLocation,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+open_maintenance_folder,診断,保守フォルダ,open_maintenance_folder,button,P5,system.openFolder,todo,他タブにも配置: ヘルプ
+preview_cleanup_action,診断,生成物確認,preview_cleanup_action,button,P5,diagnostics.previewCleanup,todo,ボタン+パレットの両方
+preview_diagnostic_report_action,診断,診断プレビュー,preview_diagnostic_report_action,button,P5,diagnostics.previewDiagnosticReport,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+preview_privacy_failed_cleanup_action,診断,危険生成物確認,preview_privacy_failed_cleanup_action,button,P5,diagnostics.previewPrivacyFailedCleanup,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+restore_backup_action,診断,バックアップ復元,restore_backup_action,button,P5,backup.restore,todo,ボタン+パレットの両方
+run_diagnostics_to_tab,診断,診断実行,run_diagnostics_to_tab,button,P5,diagnostics.runDiagnostics,todo,
+run_privacy_audit_to_tab,診断,プライバシー監査,run_privacy_audit_to_tab,button,P5,diagnostics.runPrivacyAudit,todo,他タブにも配置: ヘルプ
+run_quickstart_helper_smoke_to_tab,診断,ヘルパー生成確認,run_quickstart_helper_smoke_to_tab,button,P5,diagnostics.runQuickstartHelperSmoke,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+run_self_test_to_tab,診断,セルフテスト,run_self_test_to_tab,button,P5,selftest.run,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+run_setup_to_tab,診断,セットアップ確認,run_setup_to_tab,button,P5,diagnostics.runSetup,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+run_workflow_smoke_to_tab,診断,E2E確認,run_workflow_smoke_to_tab,button,P5,diagnostics.runWorkflowSmoke,todo,ボタン+パレットの両方
+show_display_diagnostics_action,診断,表示診断,show_display_diagnostics_action,button,P5,diagnostics.showDisplayDiagnostics,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+verify_latest_diagnostic_report_action,診断,診断ZIP検証,verify_latest_diagnostic_report_action,button,P5,diagnostics.verifyLatestDiagnosticReport,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+verify_latest_release_action,診断,最新ZIP検証,verify_latest_release_action,button,P5,diagnostics.verifyLatestRelease,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+apply_cleanup_action,ヘルプ,生成物整理,apply_cleanup_action,button,P5,diagnostics.applyCleanup,todo,
+apply_privacy_failed_cleanup_action,ヘルプ,危険生成物整理,apply_privacy_failed_cleanup_action,button,P5,diagnostics.applyPrivacyFailedCleanup,todo,ボタン+パレットの両方
+copy_latest_recovery_kit_report_action,ヘルプ,復旧レポートコピー,copy_latest_recovery_kit_report_action,button,P5,diagnostics.copyLatestRecoveryKitReport,todo,ボタン+パレットの両方; 他タブにも配置: 診断
+copy_latest_support_bundle_path_action,ヘルプ,最新ZIPパス,copy_latest_support_bundle_path_action,button,P5,support.copyLatestSupportBundlePath,todo,ボタン+パレットの両方
+copy_support_contact_action,ヘルプ,連絡先コピー,copy_support_contact_action,button,P5,support.copySupportContact,todo,ボタン+パレットの両方
+copy_support_send_message_action,ヘルプ,送付文コピー,copy_support_send_message_action,button,P5,support.copySupportSendMessage,todo,ボタン+パレットの両方
+create_support_bundle_action,ヘルプ,問い合わせ一式,create_support_bundle_action,button,P5,support.createSupportBundle,todo,ボタン+パレットの両方; 他タブにも配置: ホーム・初回
+create_support_request_action,ヘルプ,問い合わせ作成,create_support_request_action,button,P5,support.createSupportRequest,todo,ボタン+パレットの両方
+focus_support_contact_field,ヘルプ,連絡先へ,focus_support_contact_field,button,P5,support.focusSupportContactField,todo,ボタン+パレットの両方
+open_changelog,ヘルプ,変更履歴,open_changelog,button,P5,help.openChangelog,todo,
+open_latest_support_bundle_location_action,ヘルプ,最新ZIP場所,open_latest_support_bundle_location_action,button,P5,support.openLatestSupportBundleLocation,todo,ボタン+パレットの両方
+open_privacy_guide,ヘルプ,プライバシー,open_privacy_guide,button,P5,help.openPrivacyGuide,todo,
+open_rc_handoff,ヘルプ,RC引き渡し,open_rc_handoff,button,P5,support.openRcHandoff,todo,ボタン+パレットの両方
+open_readme,ヘルプ,README,open_readme,button,P5,help.openReadme,todo,
+open_recovery_kit_reports_folder_action,ヘルプ,復旧レポート場所,open_recovery_kit_reports_folder_action,button,P5,diagnostics.openRecoveryKitReportsFolder,todo,ボタン+パレットの両方; 他タブにも配置: 診断
+open_release_checklist,ヘルプ,リリース手順,open_release_checklist,button,P5,help.openReleaseChecklist,todo,
+open_support_guide,ヘルプ,サポート,open_support_guide,button,P5,support.openSupportGuide,todo,
+open_third_party_notices,ヘルプ,第三者表記,open_third_party_notices,button,P5,help.openThirdPartyNotices,todo,
+open_update_guide,ヘルプ,更新手順,open_update_guide,button,P5,help.openUpdateGuide,todo,
+run_support_next_action,ヘルプ,サポート次実行,run_support_next_action,button,P5,support.runSupportNext,todo,ボタン+パレットの両方
+show_app_info,ヘルプ,アプリ情報,show_app_info,button,P5,diagnostics.showAppInfo,todo,ボタン+パレットの両方
+show_dependency_notices,ヘルプ,ライセンス表示,show_dependency_notices,button,P5,diagnostics.showDependencyNotices,todo,ボタン+パレットの両方
+show_latest_recovery_kit_report_action,ヘルプ,最新復旧レポート,show_latest_recovery_kit_report_action,button,P5,diagnostics.showLatestRecoveryKitReport,todo,ボタン+パレットの両方; 他タブにも配置: 診断
+show_support_display_diagnostics_action,ヘルプ,ZIP表示診断,show_support_display_diagnostics_action,button,P5,support.showSupportDisplayDiagnostics,todo,ボタン+パレットの両方
+show_support_gui_log_summary_action,ヘルプ,ZIPログ要約,show_support_gui_log_summary_action,button,P5,support.showSupportGuiLogSummary,todo,ボタン+パレットの両方
+show_support_send_checklist_action,ヘルプ,送付前リスト,show_support_send_checklist_action,button,P5,support.showSupportSendChecklist,todo,ボタン+パレットの両方
+verify_latest_support_bundle_action,ヘルプ,一式ZIP検証,verify_latest_support_bundle_action,button,P5,support.verifyLatestSupportBundle,todo,ボタン+パレットの両方
+write_dependency_notices_action,ヘルプ,第三者表記更新,write_dependency_notices_action,button,P5,diagnostics.writeDependencyNotices,todo,ボタン+パレットの両方
+_finish_readiness,global,準備度確認完了後の反映,_finish_readiness,timer,P5,job.done,todo,
+_finish_release_check_full,global,販売前一括チェック完了後の反映,_finish_release_check_full,timer,P5,job.done,todo,
+_poll_quickstart_worker,global,クイック確認ワーカーのポーリング,_poll_quickstart_worker,timer,P5,job.progress,todo,
+focus_ui_density_setting_action,global,表示サイズ設定へ,focus_ui_density_setting_action,palette,P5,,todo,UI内で完結(RPC不要の見込み)
+on_header_ui_density_selected,global,ヘッダーの表示サイズ選択,on_header_ui_density_selected,event,P5,settings.setUiDensity,todo,イベント: <<ComboboxSelected>>
+reset_display_action,global,リセット,reset_display_action,button,P5,settings.resetDisplay,todo,ボタン+パレットの両方; パレット表記: 表示リセット
+set_ui_density_action,global,表示サイズ: 大きめ,set_ui_density_action,palette,P5,settings.setUiDensity,todo,
+apply_latest_commercial_setup_template_action,ホーム,テンプレ適用,apply_latest_commercial_setup_template_action,button,P6,commercial.applyLatestCommercialSetupTemplate,todo,ボタン+パレットの両方; 他タブにも配置: 初回・設定・診断・ヘルプ
+copy_latest_buyer_delivery_message_action,ホーム,送付文コピー,copy_latest_buyer_delivery_message_action,button,P6,sales.copyLatestBuyerDeliveryMessage,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+copy_latest_buyer_delivery_sheet_action,ホーム,送付情報コピー,copy_latest_buyer_delivery_sheet_action,button,P6,sales.copyLatestBuyerDeliverySheet,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+copy_latest_buyer_delivery_zip_path_action,ホーム,ZIPパスコピー,copy_latest_buyer_delivery_zip_path_action,button,P6,sales.copyLatestBuyerDeliveryZipPath,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+copy_latest_sales_launch_confirmation_action,ホーム,確認コピー,copy_latest_sales_launch_confirmation_action,button,P6,sales.copyLatestSalesLaunchConfirmation,todo,ボタン+パレットの両方; パレット表記: 販売確認コピー; ボタン表記: 確認コピー / 販売確認コピー; 他タブにも配置: 診断
+copy_latest_seller_delivery_receipt_action,ホーム,送付記録コピー,copy_latest_seller_delivery_receipt_action,button,P6,commercial.copyLatestSellerDeliveryReceipt,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+copy_latest_seller_order_note_action,ホーム,注文控えコピー,copy_latest_seller_order_note_action,button,P6,commercial.copyLatestSellerOrderNote,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+create_buyer_send_readiness_report_action,ホーム,送付前保存,create_buyer_send_readiness_report_action,button,P6,sales.createBuyerSendReadinessReport,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+create_commercial_policy_review_action,ホーム,方針レビュー,create_commercial_policy_review_action,button,P6,commercial.createCommercialPolicyReview,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断・ヘルプ
+create_commercial_setup_template_action,ホーム,販売者テンプレ,create_commercial_setup_template_action,button,P6,commercial.createCommercialSetupTemplate,todo,ボタン+パレットの両方; 他タブにも配置: 初回・設定・診断・ヘルプ
+create_full_acceptance_report_action,ホーム,受入フル保存,create_full_acceptance_report_action,button,P6,sales.createFullAcceptanceReport,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断・ヘルプ
+create_sales_handoff_action,ホーム,handoff,create_sales_handoff_action,button,P6,sales.createSalesHandoff,todo,ボタン+パレットの両方; パレット表記: 販売一式作成; ボタン表記: handoff / 販売一式作成; 他タブにも配置: 診断・ヘルプ
+create_sales_launch_checklist_action,ホーム,直前保存,create_sales_launch_checklist_action,button,P6,sales.createSalesLaunchChecklist,todo,ボタン+パレットの両方; 他タブにも配置: 診断
+create_sales_launch_confirmation_action,ホーム,確認記録,create_sales_launch_confirmation_action,button,P6,sales.createSalesLaunchConfirmation,todo,ボタン+パレットの両方; パレット表記: 販売確認記録; ボタン表記: 確認記録 / 販売確認記録; 他タブにも配置: 診断
+create_sales_listing_kit_action,ホーム,掲載キット作成,create_sales_listing_kit_action,button,P6,sales.createSalesListingKit,todo,ボタン+パレットの両方; ボタン表記: 掲載キット作成 / listing / 掲載キット; 他タブにも配置: 初回・診断・ヘルプ
+create_sales_materials_action,ホーム,販売素材作成,create_sales_materials_action,button,P6,sales.createSalesMaterials,todo,ボタン+パレットの両方; ボタン表記: 販売素材作成 / materials / 販売素材; 他タブにも配置: 初回・診断・ヘルプ
+create_sales_plan_report_action,ホーム,販売ナビ保存,create_sales_plan_report_action,button,P6,sales.createSalesPlanReport,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断・ヘルプ
+create_sales_review_report_action,ホーム,レビュー保存,create_sales_review_report_action,button,P6,sales.createSalesReviewReport,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+create_sales_screenshots_action,ホーム,掲載画像作成,create_sales_screenshots_action,button,P6,sales.createSalesScreenshots,todo,ボタン+パレットの両方; ボタン表記: 掲載画像作成 / screenshots / 掲載画像; 他タブにも配置: 初回・診断・ヘルプ
+create_seller_delivery_receipt_action,ホーム,送付記録,create_seller_delivery_receipt_action,button,P6,commercial.createSellerDeliveryReceipt,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+extract_latest_buyer_delivery_action,ホーム,購入者ZIP抽出,extract_latest_buyer_delivery_action,button,P6,sales.extractLatestBuyerDelivery,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+focus_next_commercial_missing_field,ホーム,次の不足へ,focus_next_commercial_missing_field,button,P6,commercial.focusNextCommercialMissingField,todo,ボタン+パレットの両方; パレット表記: 販売者情報へ; ボタン表記: 次の不足へ / seller; 他タブにも配置: 設定
+open_latest_buyer_delivery_location_action,ホーム,購入者ZIP場所,open_latest_buyer_delivery_location_action,button,P6,sales.openLatestBuyerDeliveryLocation,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+open_latest_buyer_support_request_action,ホーム,問い合わせ票,open_latest_buyer_support_request_action,button,P6,sales.openLatestBuyerSupportRequest,todo,他タブにも配置: 診断・ヘルプ
+run_acceptance_to_tab,ホーム,受入チェック,run_acceptance_to_tab,button,P6,sales.runAcceptance,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断・ヘルプ
+run_buyer_send_readiness_to_tab,ホーム,send,run_buyer_send_readiness_to_tab,button,P6,sales.runBuyerSendReadiness,todo,ボタン+パレットの両方; パレット表記: 送付前チェック; ボタン表記: send / 送付前チェック; 他タブにも配置: 診断・ヘルプ
+run_commercial_readiness_to_tab,ホーム,販売準備,run_commercial_readiness_to_tab,button,P6,commercial.readiness,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断・ヘルプ
+run_home_buyer_send_next_action,ホーム,buyer,run_home_buyer_send_next_action,button,P6,sales.runHomeBuyerSendNext,todo,
+run_home_commercial_focus_action,ホーム,run_home_commercial_focus_action,run_home_commercial_focus_action,button,P6,commercial.runHomeCommercialFocus,todo,
+run_home_sales_next_action,ホーム,販売次,run_home_sales_next_action,button,P6,sales.runHomeSalesNext,todo,ボタン表記: 販売次 / 次を実行
+run_sales_launch_to_tab,ホーム,launch,run_sales_launch_to_tab,button,P6,sales.runSalesLaunch,todo,ボタン+パレットの両方; パレット表記: 販売直前; ボタン表記: launch / 販売直前; 他タブにも配置: 診断
+run_sales_plan_to_tab,ホーム,販売ナビ,run_sales_plan_to_tab,button,P6,sales.runSalesPlan,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断・ヘルプ
+run_sales_review_to_tab,ホーム,最終レビュー,run_sales_review_to_tab,button,P6,sales.runSalesReview,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+verify_latest_buyer_delivery_action,ホーム,購入者ZIP検証,verify_latest_buyer_delivery_action,button,P6,sales.verifyLatestBuyerDelivery,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+verify_latest_sales_listing_kit_action,ホーム,掲載キット検証,verify_latest_sales_listing_kit_action,button,P6,sales.verifyLatestSalesListingKit,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断・ヘルプ
+verify_latest_sales_materials_action,ホーム,販売素材検証,verify_latest_sales_materials_action,button,P6,sales.verifyLatestSalesMaterials,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断
+verify_latest_sales_screenshots_action,ホーム,掲載画像検証,verify_latest_sales_screenshots_action,button,P6,sales.verifyLatestSalesScreenshots,todo,ボタン+パレットの両方; 他タブにも配置: 初回・診断
+create_acceptance_report_action,初回,受入保存,create_acceptance_report_action,button,P6,sales.createAcceptanceReport,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+create_commercial_readiness_report_action,初回,販売準備保存,create_commercial_readiness_report_action,button,P6,commercial.createCommercialReadinessReport,todo,ボタン+パレットの両方; 他タブにも配置: 診断・ヘルプ
+focus_selected_commercial_setup_item,設定,選択項目へ,focus_selected_commercial_setup_item,button,P6,commercial.focusSelectedCommercialSetupItem,todo,
+on_select_commercial_setup_item,設定,販売者情報チェックリストの選択,on_select_commercial_setup_item,event,P6,,todo,イベント: <<TreeviewSelect>>; UI内で完結(RPC不要の見込み)
+verify_latest_sales_handoff_action,診断,販売一式検証,verify_latest_sales_handoff_action,button,P6,sales.verifyLatestSalesHandoff,todo,ボタン+パレットの両方; 他タブにも配置: ヘルプ
+create_sales_finalize_action,ヘルプ,販売一括作成,create_sales_finalize_action,button,P6,sales.createSalesFinalize,todo,ボタン+パレットの両方; 他タブにも配置: ホーム・初回・診断
+create_sales_finalize_with_template_action,ヘルプ,テンプレ取込一括,create_sales_finalize_with_template_action,button,P6,sales.createSalesFinalizeWithTemplate,todo,ボタン+パレットの両方; 他タブにも配置: ホーム・初回・診断
+open_commercial_policy,ヘルプ,販売方針,open_commercial_policy,button,P6,commercial.openCommercialPolicy,todo,
+open_product_readiness,ヘルプ,販売準備メモ,open_product_readiness,button,P6,sales.openProductReadiness,todo,
+open_terms_draft,ヘルプ,利用条件,open_terms_draft,button,P6,commercial.openTermsDraft,todo,
+show_commercial_setup_status_action,ヘルプ,販売者情報確認,show_commercial_setup_status_action,button,P6,commercial.showCommercialSetupStatus,todo,ボタン+パレットの両方; 他タブにも配置: ホーム・初回・設定・診断
+_finish_commercial_readiness,global,販売準備チェック完了後の反映,_finish_commercial_readiness,timer,P6,job.done,todo,
+_refresh_commercial_setup_progress,global,販売者情報の入力変更,_refresh_commercial_setup_progress,event,P6,commercial.refreshCommercialSetupProgress,todo,
+_open_path,記事,退避フォルダ,_open_path,button,P1,,todo,自動退避ダイアログのボタン(退避フォルダを開く)
+_run_browser_post_worker,global,ブラウザ公開ワーカー,_run_browser_post_worker,event,P3,,dropped,スレッドの本体で、起動側の _start_browser_post 経由の公開 行がユーザー操作を担う。ユーザー操作ではない
+_run_home_refresh_worker,global,ホーム更新ワーカー,_run_home_refresh_worker,event,P4,,dropped,スレッドの本体で、起動側の refresh_home 行がユーザー操作を担う。ユーザー操作ではない
+_safe_mtime,global,レポートの更新時刻取得,_safe_mtime,event,P4,,dropped,内部の補助参照で、ユーザー操作ではない(ラムダ内で呼ぶ補助関数)
+_run_quickstart_worker,global,クイック確認ワーカー,_run_quickstart_worker,event,P5,,dropped,スレッドの本体で、起動側の run_quickstart_to_tab 行がユーザー操作を担う。ユーザー操作ではない
+_run_readiness_worker,global,準備度確認ワーカー,_run_readiness_worker,event,P5,,dropped,スレッドの本体で、起動側の run_readiness_to_tab 行がユーザー操作を担う。ユーザー操作ではない
+_run_release_check_full_worker,global,販売前一括チェックワーカー,_run_release_check_full_worker,event,P5,,dropped,スレッドの本体で、起動側の run_release_check_full_action 行がユーザー操作を担う。ユーザー操作ではない
+_actual_font_family,global,表示診断のフォント名取得,_actual_font_family,event,P5,,dropped,内部の補助参照で、ユーザー操作ではない(ラムダ内で呼ぶ補助関数)
+_font_linespace,global,表示診断の行間取得,_font_linespace,event,P5,,dropped,内部の補助参照で、ユーザー操作ではない(ラムダ内で呼ぶ補助関数)
+tk,global,Tk インタプリタ参照,tk,event,P5,,dropped,内部の補助参照で、ユーザー操作ではない(継承属性 self.tk.call による表示倍率の取得)
+_run_commercial_readiness_worker,global,販売準備チェックワーカー,_run_commercial_readiness_worker,event,P6,,dropped,スレッドの本体で、起動側の run_commercial_readiness_to_tab 行がユーザー操作を担う。ユーザー操作ではない
+handle_callback_exception,global,コールバック例外の報告,handle_callback_exception,event,P1,,dropped,内部の補助参照で、ユーザー操作ではない(Tk の report_callback_exception に設定する例外フック)
