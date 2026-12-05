@@ -10788,8 +10788,15 @@ class DestroyCleansPendingAfterTests(GuiTestCase):
                 with contextlib.suppress(tk.TclError):
                     app.destroy()
 
+
+class GuiTestBufferFlagTests(unittest.TestCase):
+    """Plain TestCase on purpose: a GuiTestCase timer here would exit this
+    process with exit=True before subprocess.run could kill and reap the child."""
+
     def test_gui_test_timeout_works_under_unittest_buffer_flag(self) -> None:
         # faulthandler needs a real fd; under -b sys.stderr is a StringIO.
+        # subprocess.run kills and reaps the child on timeout; the margin lets
+        # the child's own GuiTestCase timer dump its stacks first.
         import subprocess
         import sys
 
@@ -10801,7 +10808,7 @@ class DestroyCleansPendingAfterTests(GuiTestCase):
             cwd=Path(__file__).resolve().parents[1],
             capture_output=True,
             text=True,
-            timeout=GUI_TEST_TIMEOUT_SECONDS,
+            timeout=GUI_TEST_TIMEOUT_SECONDS + 60,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
         self.assertIn("Ran 1 test", proc.stderr)
