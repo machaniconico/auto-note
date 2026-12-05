@@ -69,3 +69,49 @@ test("the browser mock reports unreadable files as io rows and io get errors", a
   setMockArticleUnreadable(path, false);
   expect(await call("articles.get", { path })).toMatchObject({ path });
 });
+
+test("review2-f8 list retains io rows through both filters and validates list arguments", async () => {
+  const path = "articles/サンプル記事.md";
+  setMockArticleUnreadable(path, true);
+  await expect(call("articles.list", { status: "published", query: "no match" })).resolves.toMatchObject({
+    items: [{ path, title: "サンプル記事.md", status: null, bodyChars: null, issues: null, error: { reason: "io" } }],
+    total: 1, totalAll: 1,
+  });
+  for (const params of [{ query: 42 }, { status: "archived" }, { sort: "bad" }, { limit: 1001 }, { offset: -1 }, { extra: true }]) {
+    await expect(call("articles.list", params)).rejects.toMatchObject({ kind: "validation" });
+  }
+});
+
+test("review2-f8 validates paths, history IDs, hashes and normalized UTF-8 sizes before mutation", async () => {
+  const path = "articles/サンプル記事.md";
+  const article = await call("articles.get", { path });
+  const maxBytes = 4 * 1024 * 1024;
+  const exact = "あ".repeat(Math.floor(maxBytes / 3)) + "x";
+  await expect(call("autosave.write", { path, text: `\uFEFF${exact}` })).resolves.toMatchObject({
+    sizeBytes: maxBytes, written: true,
+  });
+
+  const tooLarge = { kind: "validation", details: { reason: "too_large", maxBytes } };
+  for (const method of ["autosave.write", "preview.render", "articles.save"]) {
+    const params = { path, text: exact + "x", ...(method === "articles.save" && { baseHash: article.hash }) };
+    await expect(call(method, params)).rejects.toMatchObject(tooLarge);
+  }
+  await expect(call("articles.create", { title: "x".repeat(maxBytes) })).rejects.toMatchObject(tooLarge);
+  await expect(call("articles.create", { title: "x", template: "invalid" })).rejects.toMatchObject({
+    kind: "validation", details: { reason: "unknown_template" },
+  });
+  await expect(call("articles.save", { path, text: "v2", baseHash: "bad" })).rejects.toMatchObject({ kind: "validation" });
+  await expect(call("preview.render", { path: "articles/../a.md", text: "v2" })).rejects.toMatchObject({
+    kind: "validation", details: { reason: "traversal" },
+  });
+  await expect(call("history.restore", { path, id: ".." })).rejects.toMatchObject({
+    kind: "validation", details: { reason: "malformed_id" },
+  });
+  expect(await call("autosave.read", { path })).toMatchObject({ text: exact, restorable: true });
+  expect(await call("articles.get", { path })).toMatchObject({ hash: article.hash, text: article.text });
+  expect(await call("history.list", { path })).toMatchObject({ revisions: [] });
+  expect(await call("articles.list")).toMatchObject({ totalAll: 1 });
+
+  await expect(call("autosave.write", { path, text: "" })).resolves.toMatchObject({ sizeBytes: 0, written: true });
+  expect(await call("autosave.read", { path })).toMatchObject({ text: "", restorable: false });
+});

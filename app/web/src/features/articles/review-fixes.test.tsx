@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi, type Mock } from "vitest";
 import { mockRpc } from "@/rpc/mock";
 import { toRpcError } from "@/rpc/error";
 import { ArticlesPage } from "./ArticlesPage";
-import { createEditorStore } from "./editor-store";
+import { createEditorStore, isDirty } from "./editor-store";
 import { Preview } from "./Preview";
 
 const env = vi.hoisted(() => ({
@@ -144,9 +144,11 @@ test("review-f1 a late save response does not retarget the next save to the prev
   await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(1); });
 
   fireEvent.click(row("記事B"));
-  await vi.waitFor(() => { expect(editor().value).toBe(TEXT_B); });
-  late.resolve({ ...ref(PATH_A, "hA2"), changed: false, parseError: null });
   await settle();
+  expect(editor().value).toBe(TEXT_A);
+  expect(calls("articles.get")).toEqual([{ path: PATH_A }]);
+  late.resolve({ ...ref(PATH_A, "hA2"), changed: false, parseError: null });
+  await vi.waitFor(() => { expect(editor().value).toBe(TEXT_B); });
 
   handlers["articles.save"] = (p) => ({ ...ref(String(p.path), "hB2"), changed: true, parseError: null });
   typeInto(TEXT_B + "追記");
@@ -416,4 +418,234 @@ test("restore offer survives autosave.read failure", async () => {
   expect(editor().readOnly).toBe(false);
   expect(screen.queryByText("未保存")).toBeNull();
   expect(calls("autosave.clear")).toHaveLength(0);
+});
+
+test("review2-f1 Ctrl+S during a pending load cannot save the old editor", async () => {
+  const loadB = deferred();
+  handlers["articles.get"] = (p) => p.path === PATH_B ? loadB.promise : articleGet(PATH_A);
+  await openPage();
+  fireEvent.click(row("記事B"));
+  await vi.waitFor(() => { expect(editor().readOnly).toBe(true); });
+  ctrlS();
+  await settle();
+  expect(calls("articles.save")).toEqual([]);
+
+  loadB.resolve(articleGet(PATH_B));
+  await vi.waitFor(() => { expect(editor().value).toBe(TEXT_B); });
+  fireEvent.click(screen.getByRole("button", { name: "ファイルを開く" }));
+  const { openPath } = await import("@/lib/opener");
+  expect(openPath).toHaveBeenLastCalledWith(`/proj/${PATH_B}`);
+  expect(calls("articles.save")).toEqual([]);
+});
+
+test.each(["route", "switch", "window"] as const)("review2-f2 %s Discard backs up the latest revision before allowing departure", async (kind) => {
+  const first = deferred();
+  const latest = deferred();
+  handlers["autosave.write"] = (p) => p.text === "v1" ? first.promise : latest.promise;
+  const store = createEditorStore(new QueryClient());
+  const actions = store.getState();
+  await actions.requestSelect(PATH_A);
+  actions.setText("v1");
+
+  // Route and window deliberately share this exact entry point.
+  const departure = kind === "switch" ? actions.requestSelect(PATH_B) : actions.requestLeave();
+  await vi.waitFor(() => { expect(calls("autosave.write")).toEqual([{ path: PATH_A, text: "v1" }]); });
+  actions.setText("v2");
+  first.resolve({ written: true, sizeBytes: 2 });
+  await vi.waitFor(() => { expect(store.getState().dialog?.kind).toBe("leave"); });
+
+  let departed = false;
+  void departure.then(() => { departed = true; });
+  actions.leaveDiscard();
+  await vi.waitFor(() => { expect(calls("autosave.write")).toEqual([
+    { path: PATH_A, text: "v1" }, { path: PATH_A, text: "v2" },
+  ]); });
+  expect(departed).toBe(false);
+  expect(store.getState().busy).toBe("switching");
+
+  latest.resolve({ written: true, sizeBytes: 2 });
+  await departure;
+  expect(departed).toBe(true);
+  if (kind === "switch") expect(store.getState().doc?.path).toBe(PATH_B);
+});
+
+test.each([false, true])("review2-f3 overlapping route, switch and close requests share the decision %s", async (allowed) => {
+  const draft = deferred();
+  handlers["autosave.write"] = () => draft.promise;
+  const store = createEditorStore(new QueryClient());
+  const actions = store.getState();
+  await actions.requestSelect(PATH_A);
+  actions.setText("編集");
+
+  const route = actions.requestLeave();
+  await vi.waitFor(() => { expect(calls("autosave.write")).toHaveLength(1); });
+  const selection = actions.requestSelect(PATH_B);
+  const close = actions.requestLeave();
+  draft.resolve({ written: true, sizeBytes: 6 });
+  await vi.waitFor(() => { expect(store.getState().dialog?.kind).toBe("leave"); });
+
+  if (allowed) actions.leaveDiscard();
+  else actions.dismiss();
+  expect(await Promise.all([route, close])).toEqual([allowed, allowed]);
+  await selection;
+  expect(calls("autosave.write")).toHaveLength(1);
+  expect(store.getState().doc?.path).toBe(allowed ? PATH_B : PATH_A);
+});
+
+test("review2-f4 undo stays dirty across an in-flight save and must be saved before leaving", async () => {
+  const first = deferred();
+  handlers["articles.save"] = () => first.promise;
+  const store = createEditorStore(new QueryClient());
+  const actions = store.getState();
+  await actions.requestSelect(PATH_A);
+  actions.setText("v1");
+  actions.setText(TEXT_A);
+  expect(isDirty(store.getState())).toBe(false);
+
+  actions.setText("v1");
+  const saving = actions.save();
+  await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(1); });
+  expect(isDirty(store.getState())).toBe(false);
+  actions.setText(TEXT_A);
+  const switchToB = actions.requestSelect(PATH_B);
+  expect(isDirty(store.getState())).toBe(true);
+  first.resolve({ ...ref(PATH_A, "v1-hash"), changed: true, parseError: null });
+  await saving;
+  await vi.waitFor(() => { expect(store.getState().dialog?.kind).toBe("leave"); });
+  expect(isDirty(store.getState())).toBe(true);
+
+  handlers["articles.save"] = () => ({ ...ref(PATH_A, "v0-hash"), changed: true, parseError: null });
+  await actions.leaveSave();
+  await switchToB;
+  expect(calls("articles.save")[1]).toEqual({ path: PATH_A, text: TEXT_A, baseHash: "v1-hash" });
+  expect(store.getState().doc?.path).toBe(PATH_B);
+});
+
+test("review2-f5 an old queued save cannot write B or break B's save ordering", async () => {
+  const a = deferred();
+  const b = deferred();
+  handlers["articles.save"] = () => a.promise;
+  const store = createEditorStore(new QueryClient());
+  const actions = store.getState();
+  await actions.requestSelect(PATH_A);
+  const firstA = actions.save();
+  await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(1); });
+  const selecting = actions.requestSelect(PATH_B);
+  const queuedA = actions.save();
+  a.resolve({ ...ref(PATH_A, "hA2"), changed: false, parseError: null });
+  await Promise.all([firstA, queuedA, selecting]);
+  expect(calls("articles.save").map((call) => call.path)).toEqual([PATH_A]);
+
+  handlers["articles.save"] = () => b.promise;
+  actions.setText("b1");
+  const firstB = actions.save();
+  await vi.waitFor(() => { expect(calls("articles.save")).toHaveLength(2); });
+  actions.setText("b2");
+  const secondB = actions.save();
+  await settle();
+  expect(calls("articles.save")).toHaveLength(2);
+  handlers["articles.save"] = () => ({ ...ref(PATH_B, "hB3"), changed: true, parseError: null });
+  b.resolve({ ...ref(PATH_B, "hB2"), changed: true, parseError: null });
+  await Promise.all([firstB, secondB]);
+  expect(calls("articles.save").slice(1)).toEqual([
+    { path: PATH_B, text: "b1", baseHash: "hB" },
+    { path: PATH_B, text: "b2", baseHash: "hB2" },
+  ]);
+});
+
+test("review2-f6 a successful zero-byte draft does not promise recovery", async () => {
+  handlers["autosave.write"] = () => ({ written: true, cleared: false, sizeBytes: 0, updatedAtMs: 1 });
+  await openPage();
+  typeInto("");
+  fireEvent.click(row("記事B"));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("復元できず");
+  expect(dialog.textContent).not.toContain("復元できます");
+  fireEvent.click(within(dialog).getByRole("button", { name: "破棄" }));
+  await vi.waitFor(() => { expect(editor().value).toBe(TEXT_B); });
+});
+
+test("review2-f7 a failed history restore allows a later draft recovery", async () => {
+  const path = "articles/復元テスト.md";
+  let draft = "";
+  handlers["history.restore"] = () => { throw rpcError("io"); };
+  handlers["autosave.write"] = (p) => {
+    draft = String(p.text);
+    return { written: true, cleared: false, sizeBytes: draft.length, updatedAtMs: 5000 };
+  };
+  handlers["articles.get"] = (p) => ({
+    ...(articleGet(String(p.path)) as object),
+    autosave: { ...NO_AUTOSAVE, restorable: p.path === path && draft.length > 0 },
+  });
+
+  const store = createEditorStore(new QueryClient());
+  const actions = store.getState();
+  await actions.requestSelect(path);
+  actions.requestHistoryRestore("rev-1", "保存");
+  await actions.confirmHistoryRestore(false);
+  expect(store.getState().error?.kind).toBe("io");
+
+  actions.setText("later draft");
+  const selectB = actions.requestSelect(PATH_B);
+  await vi.waitFor(() => { expect(store.getState().dialog?.kind).toBe("leave"); });
+  actions.leaveDiscard();
+  await selectB;
+  await actions.requestSelect(path);
+  expect(store.getState().dialog?.kind).toBe("restore");
+});
+
+test("review2-fminor a nonretryable load error does not tell users to click Retry", async () => {
+  handlers["articles.get"] = () => { throw rpcError("not_found"); };
+  render(wrap(<ArticlesPage />));
+  fireEvent.click(await screen.findByRole("button", { name: /記事A/ }));
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/再試行/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "再試行" })).toBeNull();
+});
+
+test("review2-f2 a failed final backup asks again before discarding the latest edits", async () => {
+  const first = deferred();
+  handlers["autosave.write"] = (p) => {
+    if (p.text === "v1") return first.promise;
+    throw rpcError("io");
+  };
+  await openPage();
+  typeInto("v1");
+  fireEvent.click(row("記事B"));
+  await vi.waitFor(() => { expect(calls("autosave.write")).toHaveLength(1); });
+  typeInto("v2");
+  first.resolve({ written: true, sizeBytes: 2 });
+
+  const prompt = await screen.findByRole("dialog");
+  fireEvent.click(within(prompt).getByRole("button", { name: "破棄" }));
+  expect(await screen.findByText(/破棄すると編集中の内容は復元できず/)).toBeTruthy();
+  expect(calls("articles.get")).toEqual([{ path: PATH_A }]);
+  expect(editor().value).toBe("v2");
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "キャンセル" }));
+  expect(editor().value).toBe("v2");
+});
+
+test("review2-f3 a conflict during save-and-leave keeps all callers waiting for the same decision", async () => {
+  handlers["articles.save"] = () => { throw rpcError("conflict", { currentHash: "external" }); };
+  const store = createEditorStore(new QueryClient());
+  const actions = store.getState();
+  await actions.requestSelect(PATH_A);
+  actions.setText("v1");
+  const route = actions.requestLeave();
+  const close = actions.requestLeave();
+  await vi.waitFor(() => { expect(store.getState().dialog?.kind).toBe("leave"); });
+  const saveAndLeave = actions.leaveSave();
+  await vi.waitFor(() => { expect(store.getState().dialog?.kind).toBe("conflict"); });
+
+  let resolved = false;
+  void route.then(() => { resolved = true; });
+  await settle();
+  expect(resolved).toBe(false);
+  actions.setText("v2");
+  handlers["articles.save"] = () => ({ ...ref(PATH_A, "hA2"), changed: true, parseError: null });
+  await actions.conflictOverwrite();
+
+  expect(await Promise.all([route, close])).toEqual([true, true]);
+  await saveAndLeave;
+  expect(calls("articles.save").at(-1)).toEqual({ path: PATH_A, text: "v2", baseHash: "external" });
 });

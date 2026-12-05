@@ -9,7 +9,6 @@ export interface OpenDoc {
   name: string;
   absPath: string;
   hash: string;
-  loadedText: string;
   parseError: ParseError | null;
 }
 
@@ -19,9 +18,8 @@ interface SwitchTarget {
 }
 
 export type Dialog =
-  | { kind: "switch"; target: string; targetError: ListError | null; autosaveFailed: boolean }
-  | { kind: "leave"; autosaveFailed: boolean }
-  | { kind: "conflict"; currentHash: string | null; then: SwitchTarget | null }
+  | { kind: "leave"; switching: boolean; backup: Backup; revision: number }
+  | { kind: "conflict"; currentHash: string | null }
   | { kind: "restore" }
   | { kind: "history"; id: string; label: string };
 
@@ -33,11 +31,15 @@ export interface EditorState {
   current: string | null;
   doc: OpenDoc | null;
   text: string;
+  baseline: string;
+  generation: number;
+  revision: number;
   dialog: Dialog | null;
   error: RpcError | null;
   /** 記事を開けない理由(読み取り不可の案内) */
   unreadable: string | null;
   saving: boolean;
+  textBeingSaved: string | null;
   busy: Busy | null;
   autosaveFailed: boolean;
   /** 読み込みに失敗した記事(再試行の対象) */
@@ -50,12 +52,11 @@ export interface EditorActions {
   save: (text?: string) => Promise<void>;
   /** 未保存の編集を自動退避に書く。書けなかったら false。 */
   writeAutosave: () => Promise<boolean>;
-  switchSave: () => Promise<void>;
-  switchDiscard: () => Promise<void>;
   /** 画面を離れてよいか(ルート移動・ウィンドウを閉じる)。未保存なら退避してから確認を出し、結果を返す。 */
   requestLeave: () => Promise<boolean>;
   leaveSave: () => Promise<void>;
   leaveDiscard: () => void;
+  needsLeave: () => boolean;
   conflictReload: () => Promise<void>;
   conflictOverwrite: () => Promise<void>;
   restoreAccept: () => Promise<void>;
@@ -88,302 +89,391 @@ export function unreadableMessage(reason: string | null): string {
   return `この記事は読み取れません${cause ? `(${cause})` : ""}。ファイルを直接確認してください。`;
 }
 
-export function isDirty(state: Pick<EditorState, "doc" | "text">): boolean {
-  return state.doc !== null && state.text !== state.doc.loadedText;
+export function isDirty(state: Pick<EditorState, "doc" | "text" | "baseline" | "textBeingSaved">): boolean {
+  return state.doc !== null && state.text !== (state.textBeingSaved ?? state.baseline);
+}
+
+type Backup = "recoverable" | "unavailable" | "failed";
+type Decision = "save" | "discard" | "cancel" | "reload" | "overwrite";
+type Conflict = Extract<Dialog, { kind: "conflict" }>;
+type SaveOutcome = "saved" | "failed" | Conflict;
+
+interface Identity {
+  articleIdentity: string | null;
+  generation: number;
+}
+
+interface Snapshot extends Identity {
+  doc: OpenDoc | null;
+  textSnapshot: string;
+  revision: number;
+  dirty: boolean;
+}
+
+interface LeaveRequest {
+  target: SwitchTarget | null;
+  external: boolean;
+  result: Promise<boolean>;
 }
 
 export function createEditorStore(queryClient: QueryClient) {
-  /** 開いている記事の世代。記事を読み込み直すたびに進み、古い世代の応答は捨てる。 */
-  let generation = 0;
-  /** 実行中の保存と、その後に続ける保存(保存中の Ctrl+S)。 */
-  let inflight: Promise<boolean> | null = null;
-  let queued: Promise<boolean> | null = null;
-  let resolveLeave: ((leave: boolean) => void) | null = null;
-
   return createStore<EditorState & EditorActions>((set, get) => {
-    const refreshList = () => queryClient.invalidateQueries({ queryKey: ["articles.list"] });
+    let tail = Promise.resolve();
+    let pending = 0;
+    let leave: LeaveRequest | null = null;
+    let answer: ((decision: Decision) => void) | null = null;
 
-    function finishLeave(leave: boolean) {
-      const resolve = resolveLeave;
-      resolveLeave = null;
-      resolve?.(leave);
+    const refreshList = () => queryClient.invalidateQueries({ queryKey: ["articles.list"] });
+    const identity = (): Identity => ({ articleIdentity: get().current, generation: get().generation });
+    const snapshot = (): Snapshot => {
+      const state = get();
+      return { ...identity(), doc: state.doc, textSnapshot: state.text, revision: state.revision, dirty: isDirty(state) };
+    };
+    const matches = (owner: Identity) =>
+      owner.articleIdentity === get().current && owner.generation === get().generation;
+
+    // Commands capture their text when they run. Article-bound commands also carry the
+    // identity from enqueue time, so an old shortcut cannot act on a newly opened article.
+    function enqueue<T>(command: (start: Snapshot) => Promise<T> | T): Promise<T> {
+      pending += 1;
+      const result = tail.then(() => command(snapshot())).finally(() => { pending -= 1; });
+      tail = result.then(() => undefined, () => undefined);
+      return result;
     }
 
-    async function load(path: string, listError: ListError | null = null) {
-      const gen = ++generation;
-      inflight = null;
-      queued = null;
-      set({ current: path, dialog: null, error: null, unreadable: null, loadFailed: null, saving: false, busy: "loading" });
+    async function load({ path, error: listError }: SwitchTarget) {
+      set({
+        current: path, generation: get().generation + 1, dialog: null, error: null,
+        unreadable: null, loadFailed: null, busy: "loading", autosaveFailed: false,
+      });
+      const start = snapshot();
       if (listError && UNEDITABLE_LIST_REASONS.has(listError.reason)) {
-        set({ doc: null, text: "", unreadable: unreadableMessage(listError.reason), busy: null });
+        set({ doc: null, text: "", baseline: "", unreadable: unreadableMessage(listError.reason), busy: null });
         return;
       }
       try {
         const article = await rpc<ArticleGet>("articles.get", { path });
-        if (gen !== generation) return;
+        if (!matches(start)) return;
         set({
           doc: {
-            path: article.path,
-            name: article.name,
-            absPath: article.absPath,
-            hash: article.hash,
-            loadedText: article.text,
-            parseError: article.parseError,
+            path: article.path, name: article.name, absPath: article.absPath,
+            hash: article.hash, parseError: article.parseError,
           },
           text: article.text,
+          baseline: article.text,
           busy: null,
           dialog: article.autosave.restorable && !declinedRestore.has(path) ? { kind: "restore" } : null,
         });
       } catch (cause) {
-        if (gen !== generation) return;
+        if (!matches(start)) return;
         const error = toRpcError(cause);
-        // 開けなかった記事の上に前の記事のエディタを残さない。同じ行をもう一度押すと再試行する。
-        if (error.kind === "article_parse") {
-          const reason = error.details?.reason;
-          set({ doc: null, text: "", busy: null, unreadable: unreadableMessage(typeof reason === "string" ? reason : null) });
+        const reason = error.details?.reason;
+        set({ doc: null, text: "", baseline: "", busy: null });
+        if (error.kind === "article_parse" || (error.kind === "validation" && reason === "too_large")) {
+          set({ unreadable: unreadableMessage(typeof reason === "string" ? reason : null) });
         } else {
-          set({ doc: null, text: "", busy: null, error, loadFailed: { path, error: listError } });
+          set({ error, loadFailed: { path, error: listError } });
         }
       }
     }
 
-    /** 呼んだ時点の本文を保存する。応答が届く前に記事が替わっていたら結果を捨てる。 */
-    async function runSave(gen: number, baseHash: string | null | undefined, then: SwitchTarget | null): Promise<boolean> {
-      const { doc, text } = get();
-      if (!doc || gen !== generation) return false;
-      set({ saving: true, error: null });
+    async function save(start: Snapshot, overwrite?: Conflict): Promise<SaveOutcome> {
+      const { doc, textSnapshot } = start;
+      if (!doc) return "failed";
+      set({ saving: true, textBeingSaved: textSnapshot, error: null });
       try {
         const saved = await rpc<SaveResult>("articles.save", {
-          path: doc.path,
-          text,
-          baseHash: baseHash === undefined ? doc.hash : baseHash,
+          path: doc.path, text: textSnapshot, baseHash: overwrite ? overwrite.currentHash : doc.hash,
+        });
+        if (!matches(start)) return "failed";
+        set({
+          doc: { ...doc, hash: saved.hash, absPath: saved.absPath, parseError: saved.parseError },
+          baseline: textSnapshot,
+          autosaveFailed: false,
         });
         void refreshList();
-        const latest = get().doc;
-        if (gen !== generation || !latest) return false;
-        // 保存中に続けた入力は未保存のまま残す(loadedText は送った本文)。
-        set({
-          saving: false,
-          doc: { ...latest, hash: saved.hash, absPath: saved.absPath, loadedText: text, parseError: saved.parseError },
-        });
-        return true;
+        return "saved";
       } catch (cause) {
-        if (gen !== generation) return false;
+        if (!matches(start)) return "failed";
         const error = toRpcError(cause);
         if (error.kind === "conflict") {
           const hash = error.details?.currentHash;
-          set({
-            saving: false,
-            dialog: { kind: "conflict", currentHash: typeof hash === "string" ? hash : null, then },
-          });
-        } else {
-          set({ saving: false, error });
+          return { kind: "conflict", currentHash: typeof hash === "string" ? hash : null };
         }
-        return false;
+        set({ error });
+        return "failed";
+      } finally {
+        if (matches(start)) set({ saving: false, textBeingSaved: null });
       }
     }
 
-    /** 保存を 1 本ずつ流す。実行中なら終わったあとに、その時点の本文でもう一度保存する。 */
-    function enqueueSave(): Promise<boolean> {
-      const gen = generation;
-      const start = () => {
-        const run = runSave(gen, undefined, null).finally(() => {
-          if (inflight === run) inflight = null;
-        });
-        inflight = run;
-        return run;
-      };
-      if (!inflight) return start();
-      queued ??= inflight.then(() => {
-        queued = null;
-        return start();
-      });
-      return queued;
+    async function saveAndReport(start: Snapshot, overwrite?: Conflict): Promise<boolean> {
+      const result = await save(start, overwrite);
+      if (!matches(start)) return false;
+      if (typeof result === "object") set({ dialog: result });
+      return result === "saved";
     }
 
-    /** 実行中の保存を待ってから、移動などのための保存を 1 回行う。 */
-    async function saveBeforeLeaving(gen: number, then: SwitchTarget | null): Promise<boolean> {
-      while (inflight ?? queued) await (queued ?? inflight);
-      return runSave(gen, undefined, then);
+    async function backup(start: Snapshot, reportError = false): Promise<Backup> {
+      if (!start.doc) return "unavailable";
+      try {
+        const result = await rpc<{ written: boolean; sizeBytes: number }>("autosave.write", {
+          path: start.doc.path, text: start.textSnapshot,
+        });
+        if (!matches(start)) return "unavailable";
+        set({ autosaveFailed: false });
+        return result.written && result.sizeBytes > 0 ? "recoverable" : "unavailable";
+      } catch (cause) {
+        if (!matches(start)) return "unavailable";
+        set({ autosaveFailed: true, ...(reportError ? { error: toRpcError(cause) } : {}) });
+        return "failed";
+      }
+    }
+
+    async function reload(start: Snapshot) {
+      if (!start.doc) return;
+      set({ busy: "reloading", error: null });
+      if (await backup(start, true) !== "failed" && matches(start)) {
+        await load({ path: start.doc.path, error: null });
+      } else if (matches(start)) {
+        set({ busy: null });
+      }
+    }
+
+    // Dialog buttons supply input to the running leave command. All callers share
+    // its result, including requests that arrive while a backup or save is pending.
+    function ask(dialog: Dialog): Promise<Decision> {
+      return new Promise((resolve) => {
+        answer = resolve;
+        set({ dialog, busy: null });
+      });
+    }
+
+    function decide(decision: Decision) {
+      const resolve = answer;
+      if (!resolve) return;
+      answer = null;
+      if (decision === "cancel") leave = null;
+      set({ dialog: null, busy: "switching" });
+      resolve(decision);
+    }
+
+    async function saveForLeave(start: Snapshot): Promise<boolean> {
+      let result = await save(start);
+      while (matches(start) && typeof result === "object") {
+        const decision = await ask(result);
+        if (!matches(start)) return false;
+        if (decision === "reload") await reload(snapshot());
+        if (decision !== "overwrite") return false;
+        result = await save(snapshot(), result);
+      }
+      return matches(start) && result === "saved";
+    }
+
+    async function runLeave(request: LeaveRequest, start: Snapshot): Promise<boolean> {
+      if (start.dirty) {
+        set({ dialog: null });
+        let draft = start;
+        let status = await backup(draft);
+        while (matches(start)) {
+          const decision = await ask({
+            kind: "leave", switching: request.target !== null, backup: status, revision: draft.revision,
+          });
+          if (decision === "cancel" || !matches(start)) return false;
+          const latest = snapshot();
+          if (decision === "save") {
+            if (!(await saveForLeave(latest))) return false;
+            break;
+          }
+          if (latest.revision !== draft.revision) {
+            draft = latest;
+            status = await backup(draft);
+            // The earlier confirmation did not cover a draft that cannot be recovered.
+            if (status !== "recoverable") continue;
+          }
+          break;
+        }
+      }
+      if (!matches(start)) return false;
+      if (request.target) await load(request.target);
+      else if (request.external) {
+        // Retire queued writes for the editor the router or window is about to remove.
+        set({ generation: get().generation + 1 });
+      }
+      return true;
+    }
+
+    function requestLeave(target: SwitchTarget | null): Promise<boolean> {
+      if (leave) {
+        if (target) leave.target ??= target;
+        else leave.external = true;
+        return leave.result;
+      }
+      const request: LeaveRequest = {
+        target,
+        external: target === null,
+        result: enqueue(async (start) => {
+          try {
+            return await runLeave(request, start);
+          } finally {
+            if (leave === request) leave = null;
+            answer = null;
+            if (get().busy === "switching") set({ busy: null });
+          }
+        }),
+      };
+      leave = request;
+      return request.result;
+    }
+
+    function forDialog<K extends Dialog["kind"]>(
+      kind: K,
+      command: (start: Snapshot, dialog: Extract<Dialog, { kind: K }>) => Promise<void> | void,
+    ): Promise<void> {
+      const owner = identity();
+      const expected = get().dialog;
+      return enqueue(async (start) => {
+        const dialog = get().dialog;
+        if (!matches(owner) || (expected && dialog !== expected) || dialog?.kind !== kind) return;
+        set({ dialog: null });
+        await command(start, dialog as Extract<Dialog, { kind: K }>);
+      });
     }
 
     return {
       current: null,
       doc: null,
       text: "",
+      baseline: "",
+      generation: 0,
+      revision: 0,
       dialog: null,
       error: null,
       unreadable: null,
       saving: false,
+      textBeingSaved: null,
       busy: null,
       autosaveFailed: false,
       loadFailed: null,
 
       setText: (text) => {
-        if (get().busy) return;
-        set({ text });
+        const state = get();
+        if (state.doc && !state.busy && text !== state.text) set({ text, revision: state.revision + 1 });
       },
 
       requestSelect: async (path, listError = null) => {
-        const state = get();
-        if (state.busy && state.busy !== "loading") return;
-        if (state.current === path && (state.doc || state.unreadable)) return;
-        if (isDirty(state)) {
-          const gen = generation;
-          set({ busy: "switching" });
-          const written = await get().writeAutosave();
-          if (gen !== generation) return;
-          set({ busy: null, dialog: { kind: "switch", target: path, targetError: listError, autosaveFailed: !written } });
-          return;
-        }
-        await load(path, listError);
+        const { current, doc, unreadable, busy } = get();
+        if (busy === "restoring" || busy === "reloading") return;
+        if (current === path && (doc || unreadable)) return;
+        await requestLeave({ path, error: listError });
       },
 
       save: async (text) => {
+        if (get().busy || !get().doc) return;
+        const owner = identity();
         if (text !== undefined) get().setText(text);
-        await enqueueSave();
-      },
-
-      writeAutosave: async () => {
-        const { doc, text } = get();
-        if (!doc || text === doc.loadedText) return true;
-        try {
-          await rpc("autosave.write", { path: doc.path, text });
-          set({ autosaveFailed: false });
-          return true;
-        } catch {
-          set({ autosaveFailed: true });
-          return false;
-        }
-      },
-
-      switchSave: async () => {
-        const { dialog } = get();
-        if (dialog?.kind !== "switch") return;
-        const gen = generation;
-        const target = { path: dialog.target, error: dialog.targetError };
-        set({ dialog: null, busy: "switching" });
-        if (await saveBeforeLeaving(gen, target)) {
-          await load(target.path, target.error);
-        } else if (gen === generation) {
-          set({ busy: null });
-        }
-      },
-
-      switchDiscard: async () => {
-        const { dialog } = get();
-        if (dialog?.kind !== "switch") return;
-        await load(dialog.target, dialog.targetError);
-      },
-
-      requestLeave: async () => {
-        if (!isDirty(get())) return true;
-        finishLeave(false);
-        const gen = generation;
-        const written = await get().writeAutosave();
-        if (gen !== generation) return false;
-        return new Promise<boolean>((resolve) => {
-          resolveLeave = resolve;
-          set({ dialog: { kind: "leave", autosaveFailed: !written } });
+        await enqueue(async (start) => {
+          if (matches(owner) && !get().dialog) await saveAndReport(start);
         });
       },
 
-      leaveSave: async () => {
-        if (get().dialog?.kind !== "leave") return;
-        const gen = generation;
-        set({ dialog: null, busy: "switching" });
-        const saved = await saveBeforeLeaving(gen, null);
-        if (gen === generation) set({ busy: null });
-        finishLeave(saved);
+      writeAutosave: () => {
+        const owner = identity();
+        return enqueue(async (start) => {
+          if (!matches(owner) || !start.dirty) return true;
+          return await backup(start) !== "failed";
+        });
       },
 
+      needsLeave: () => pending > 0 || isDirty(get()),
+      requestLeave: () => requestLeave(null),
+      leaveSave: () => {
+        if (get().dialog?.kind !== "leave") return Promise.resolve();
+        decide("save");
+        return leave?.result.then(() => undefined) ?? Promise.resolve();
+      },
       leaveDiscard: () => {
-        if (get().dialog?.kind !== "leave") return;
-        set({ dialog: null });
-        finishLeave(true);
+        if (get().dialog?.kind === "leave") decide("discard");
       },
 
-      conflictReload: async () => {
-        const { dialog, doc, text } = get();
-        if (dialog?.kind !== "conflict" || !doc) return;
-        const gen = generation;
-        set({ dialog: null, busy: "reloading" });
-        try {
-          // 退避するのは失敗した保存の本文ではなく、いまエディタにある本文。
-          await rpc("autosave.write", { path: doc.path, text });
-        } catch (cause) {
-          if (gen === generation) set({ busy: null, error: toRpcError(cause) });
-          return;
+      conflictReload: () => {
+        if (answer && get().dialog?.kind === "conflict") {
+          decide("reload");
+          return Promise.resolve();
         }
-        if (gen === generation) await load(doc.path);
+        return forDialog("conflict", (start) => reload(start));
       },
 
-      conflictOverwrite: async () => {
-        const { dialog } = get();
-        if (dialog?.kind !== "conflict") return;
-        const gen = generation;
-        set({ dialog: null, busy: dialog.then ? "switching" : null });
-        const saved = await runSave(gen, dialog.currentHash, dialog.then);
-        if (saved && dialog.then) await load(dialog.then.path, dialog.then.error);
-        else if (gen === generation) set({ busy: null });
-      },
-
-      restoreAccept: async () => {
-        const { doc } = get();
-        if (!doc) return;
-        const gen = generation;
-        set({ dialog: null, busy: "restoring" });
-        try {
-          const autosave = await rpc<{ text: string | null }>("autosave.read", { path: doc.path });
-          if (gen !== generation) return;
-          set(autosave.text !== null ? { busy: null, text: autosave.text } : { busy: null });
-        } catch (cause) {
-          if (gen === generation) set({ busy: null, error: toRpcError(cause) });
+      conflictOverwrite: () => {
+        if (answer && get().dialog?.kind === "conflict") {
+          decide("overwrite");
+          return Promise.resolve();
         }
+        return forDialog("conflict", async (start, conflict) => { await saveAndReport(start, conflict); });
       },
+
+      restoreAccept: () => forDialog("restore", async (start) => {
+        if (!start.doc) return;
+        set({ busy: "restoring", error: null });
+        try {
+          const autosave = await rpc<{ text: string | null }>("autosave.read", { path: start.doc.path });
+          if (matches(start) && autosave.text !== null) {
+            set({ text: autosave.text, revision: start.revision + 1 });
+          }
+        } catch (cause) {
+          if (matches(start)) set({ error: toRpcError(cause) });
+        } finally {
+          if (matches(start)) set({ busy: null });
+        }
+      }),
 
       restoreDecline: () => {
-        const { doc } = get();
-        if (doc) declinedRestore.add(doc.path);
-        set({ dialog: null });
+        void forDialog("restore", (start) => {
+          if (start.doc) declinedRestore.add(start.doc.path);
+        });
       },
 
       requestHistoryRestore: (id, label) => {
-        if (get().doc && !get().busy) set({ dialog: { kind: "history", id, label } });
+        const owner = identity();
+        void enqueue((start) => {
+          if (matches(owner) && start.doc && !get().dialog) set({ dialog: { kind: "history", id, label } });
+        });
       },
 
-      confirmHistoryRestore: async (saveFirst) => {
-        const { dialog, doc } = get();
-        if (dialog?.kind !== "history" || !doc) return;
-        const gen = generation;
-        set({ dialog: null, busy: "restoring" });
-        if (saveFirst && !(await saveBeforeLeaving(gen, null))) {
-          if (gen === generation) set({ busy: null });
-          return;
-        }
-        // 破棄した編集の自動退避を、復元直後の再提案ダイアログに出さない(退避ファイルは消さない)。
-        declinedRestore.add(doc.path);
+      confirmHistoryRestore: (saveFirst) => forDialog("history", async (start, dialog) => {
+        if (!start.doc) return;
+        const path = start.doc.path;
+        set({ busy: "restoring", error: null });
         try {
-          await rpc("history.restore", { path: doc.path, id: dialog.id });
+          if (saveFirst && !(await saveAndReport(start))) return;
+          await rpc("history.restore", { path, id: dialog.id });
+          if (!matches(start)) return;
+          declinedRestore.add(path);
+          void queryClient.invalidateQueries({ queryKey: ["history.list"] });
+          void refreshList();
+          await load({ path, error: null });
         } catch (cause) {
-          if (gen === generation) set({ busy: null, error: toRpcError(cause) });
-          return;
+          if (matches(start)) set({ error: toRpcError(cause) });
+        } finally {
+          if (matches(start)) set({ busy: null });
         }
-        void queryClient.invalidateQueries({ queryKey: ["history.list"] });
-        void refreshList();
-        // 復元中に別の記事へ移っていたら、その記事を読み込み直さない。
-        if (gen === generation) await load(doc.path);
-      },
+      }),
 
       retryLoad: async () => {
         const failed = get().loadFailed;
-        if (failed && !get().busy) await load(failed.path, failed.error);
+        await enqueue(async () => {
+          if (failed && get().loadFailed === failed) await load(failed);
+        });
       },
 
       dismiss: () => {
-        const leaving = get().dialog?.kind === "leave";
-        set({ dialog: null });
-        if (leaving) finishLeave(false);
+        if (answer) decide("cancel");
+        else {
+          const dialog = get().dialog;
+          void enqueue(() => {
+            if (get().dialog === dialog) set({ dialog: null });
+          });
+        }
       },
     };
   });

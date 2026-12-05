@@ -44,3 +44,13 @@ test("review-f11 the capability no longer grants opener path access and URLs sta
   await openExternal("https://note.com/");
   expect(openUrl).toHaveBeenCalledWith("https://note.com/");
 });
+
+test("review2-f9 native open uses a relative path derived from the sidecar's resolved project", async () => {
+  vi.mocked(invoke).mockResolvedValueOnce({ projectDir: "/projects/first" });
+  await openPath("/projects/first/articles/a.md");
+  expect(invoke).toHaveBeenLastCalledWith("open_project_path", { rel: "articles/a.md" });
+
+  vi.mocked(invoke).mockResolvedValueOnce({ projectDir: "/projects/first" });
+  await expect(openPath("/projects/second/articles/a.md")).rejects.toMatchObject({ kind: "validation" });
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === "open_project_path")).toHaveLength(1);
+});

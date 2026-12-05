@@ -45,7 +45,9 @@ export function ArticlesPage() {
   const busy = useStore(store, (state) => state.busy);
   const loadFailed = useStore(store, (state) => state.loadFailed);
   const autosaveFailed = useStore(store, (state) => state.autosaveFailed);
-  const dirty = isDirty({ doc, text });
+  const dirty = useStore(store, isDirty);
+  const generation = useStore(store, (state) => state.generation);
+  const revision = useStore(store, (state) => state.revision);
 
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
@@ -62,24 +64,25 @@ export function ArticlesPage() {
   const filtered = query !== "" || status !== "all";
 
   // 自動退避: 入力が 2 秒止まったら、続けて入力していても最初の未退避の入力から 30 秒で書く。
-  const timers = useRef<{ idle?: ReturnType<typeof setTimeout>; max?: ReturnType<typeof setTimeout> }>({});
+  const timers = useRef<{ generation?: number; idle?: ReturnType<typeof setTimeout>; max?: ReturnType<typeof setTimeout> }>({});
   useEffect(() => {
     const pending = timers.current;
     clearTimeout(pending.idle);
-    if (!dirty) {
+    if (!dirty || pending.generation !== generation) {
       clearTimeout(pending.max);
       pending.max = undefined;
-      return;
     }
+    pending.generation = generation;
+    if (!dirty) return;
     const fire = () => {
       clearTimeout(pending.idle);
       clearTimeout(pending.max);
       pending.max = undefined;
-      void store.getState().writeAutosave();
+      if (store.getState().generation === generation) void store.getState().writeAutosave();
     };
     pending.idle = setTimeout(fire, AUTOSAVE_IDLE_MS);
     pending.max ??= setTimeout(fire, AUTOSAVE_MAX_WAIT_MS);
-  }, [text, dirty, store]);
+  }, [revision, dirty, generation, store]);
   useEffect(() => {
     const pending = timers.current;
     return () => {
@@ -103,12 +106,16 @@ export function ArticlesPage() {
     if (!isTauri()) return;
     const window = getCurrentWindow();
     let disposed = false;
+    let closing: Promise<void> | undefined;
     let unlisten: (() => void) | undefined;
     void window
       .onCloseRequested(async (event) => {
-        if (!isDirty(store.getState())) return;
+        if (!closing && !store.getState().needsLeave()) return;
         event.preventDefault();
-        if (await store.getState().requestLeave()) await window.destroy();
+        closing ??= store.getState().requestLeave().then(async (allowed) => {
+          if (allowed) await window.destroy();
+        }).finally(() => { closing = undefined; });
+        await closing;
       })
       .then((stop) => {
         if (disposed) stop();
@@ -160,8 +167,8 @@ export function ArticlesPage() {
   }, [docPath, text, dirty]);
 
   // IME 変換中の Ctrl+S は、確定してから保存する。
-  const composing = useRef(false);
-  const saveAfterComposition = useRef(false);
+  const composing = useRef<number | null>(null);
+  const saveAfterComposition = useRef<number | null>(null);
 
   const run = (action: () => Promise<void>) => {
     setActionError(null);
@@ -256,7 +263,7 @@ export function ArticlesPage() {
       <section className="pane editor-pane" aria-label="編集">
         {error && loadFailed ? (
           <div className="load-failed">
-            <p>記事を読み込めませんでした。「再試行」でもう一度読み込みます。</p>
+            <p>記事を読み込めませんでした。{error.retryable && "「再試行」でもう一度読み込みます。"}</p>
             <ErrorNotice error={error} onRetry={() => { void store.getState().retryLoad(); }} />
           </div>
         ) : (
@@ -273,8 +280,8 @@ export function ArticlesPage() {
               </span>
             </div>
             <div className="toolbar">
-              <Button disabled={!dirty || saving} onClick={() => { void store.getState().save(); }}>保存</Button>
-              <Button variant="ghost" onClick={() => { run(() => openPath(doc.absPath)); }}>ファイルを開く</Button>
+              <Button disabled={!dirty || saving || busy !== null} onClick={() => { void store.getState().save(); }}>保存</Button>
+              <Button variant="ghost" disabled={busy !== null} onClick={() => { run(() => openPath(doc.absPath)); }}>ファイルを開く</Button>
               <Button
                 variant="ghost"
                 onClick={() => {
@@ -309,18 +316,19 @@ export function ArticlesPage() {
               readOnly={busy !== null}
               aria-busy={busy !== null}
               onChange={(event) => { store.getState().setText(event.target.value); }}
-              onCompositionStart={() => { composing.current = true; }}
+              onCompositionStart={() => { composing.current = generation; }}
               onCompositionEnd={(event) => {
-                composing.current = false;
-                if (saveAfterComposition.current) {
-                  saveAfterComposition.current = false;
+                composing.current = null;
+                if (saveAfterComposition.current === generation && store.getState().generation === generation) {
+                  saveAfterComposition.current = null;
                   void store.getState().save(event.currentTarget.value);
                 }
               }}
               onKeyDown={(event) => {
                 if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") return;
                 event.preventDefault();
-                if (composing.current || event.nativeEvent.isComposing) saveAfterComposition.current = true;
+                if (store.getState().generation !== generation) return;
+                if (composing.current === generation || event.nativeEvent.isComposing) saveAfterComposition.current = generation;
                 else void store.getState().save(event.currentTarget.value);
               }}
             />
@@ -339,23 +347,6 @@ export function ArticlesPage() {
 
       <Preview preview={visiblePreview} />
 
-      {dialog?.kind === "switch" && (
-        <Dialog
-          title="未保存の変更があります"
-          onCancel={() => { store.getState().dismiss(); }}
-          actions={
-            <>
-              <Button variant="ghost" onClick={() => { store.getState().dismiss(); }}>キャンセル</Button>
-              <Button variant="ghost" onClick={() => { void store.getState().switchDiscard(); }}>破棄</Button>
-              <Button onClick={() => { void store.getState().switchSave(); }}>保存</Button>
-            </>
-          }
-        >
-          <p>別の記事を開く前に、編集中の内容を保存しますか。</p>
-          <DiscardNote autosaveFailed={dialog.autosaveFailed} />
-        </Dialog>
-      )}
-
       {dialog?.kind === "leave" && (
         <Dialog
           title="未保存の変更があります"
@@ -368,8 +359,8 @@ export function ArticlesPage() {
             </>
           }
         >
-          <p>この画面を離れる前に、編集中の内容を保存しますか。</p>
-          <DiscardNote autosaveFailed={dialog.autosaveFailed} />
+          <p>{dialog.switching ? "別の記事を開く前に、編集中の内容を保存しますか。" : "この画面を離れる前に、編集中の内容を保存しますか。"}</p>
+          <DiscardNote backup={dialog.revision === revision ? dialog.backup : "pending"} />
         </Dialog>
       )}
 
@@ -437,14 +428,13 @@ export function ArticlesPage() {
   );
 }
 
-/** 破棄したときに戻せるかどうか。自動退避に失敗していたら、戻せないことを強く知らせる。 */
-function DiscardNote({ autosaveFailed }: { autosaveFailed: boolean }) {
-  return autosaveFailed ? (
+function DiscardNote({ backup }: { backup: "recoverable" | "unavailable" | "failed" | "pending" }) {
+  if (backup === "pending") return <p>破棄する前に、最新の変更の自動退避を試みます。</p>;
+  if (backup === "recoverable") return <p>破棄しても自動退避は残り、次に開いたときに復元できます。</p>;
+  return (
     <p role="alert" className="notice notice-error">
-      自動退避に失敗しました。破棄すると編集中の内容は復元できず、失われます。
+      {backup === "failed" && "自動退避に失敗しました。"}破棄すると編集中の内容は復元できず、失われます。
     </p>
-  ) : (
-    <p>破棄しても自動退避は残り、次に開いたときに復元できます。</p>
   );
 }
 

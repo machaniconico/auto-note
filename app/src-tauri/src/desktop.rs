@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use serde_json::Value;
@@ -7,7 +6,7 @@ use tauri::{Emitter, Manager, RunEvent, State};
 use crate::{
     error::{ErrorKind, RpcErrorData},
     log,
-    open_path::resolve_project_path,
+    open_path::ProjectDir,
     sidecar::SidecarCommand,
     supervisor::{Config, Supervisor, SupervisorEvent, project_dir},
 };
@@ -26,13 +25,10 @@ async fn rpc(
     frontend_request(&method, params, &supervisor).await
 }
 
-/// サイドカーに渡したのと同じプロジェクトフォルダ。
-struct ProjectDir(PathBuf);
-
 /// プロジェクトフォルダ基準の相対パスを検査してから OS の既定アプリで開く(opener の path 権限の代わり)。
 #[tauri::command]
 fn open_project_path(rel: String, project: State<'_, ProjectDir>) -> Result<(), RpcErrorData> {
-    let target = resolve_project_path(&project.0, &rel)?;
+    let target = project.resolve(&rel)?;
     tauri_plugin_opener::open_path(&target, None::<&str>)
         .map_err(|_| RpcErrorData::new(ErrorKind::Io, "ファイルを開けませんでした", true))
 }
@@ -66,9 +62,9 @@ pub fn run() {
         .setup(|app| {
             let logs = app.path().app_data_dir()?.join("logs");
             app.manage(log::init(&logs)?);
-            let project = project_dir()?;
-            let command = SidecarCommand::python(&project, Some(&logs.join("sidecar")));
-            app.manage(ProjectDir(project));
+            let project = ProjectDir::at_startup(&project_dir()?)?;
+            let command = SidecarCommand::python(project.as_path(), Some(&logs.join("sidecar")));
+            app.manage(project);
             let handle = app.handle().clone();
             let supervisor = tauri::async_runtime::block_on(async {
                 Supervisor::start(command, Config::default(), move |event| {

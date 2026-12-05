@@ -19,7 +19,24 @@ fn is_md(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
 }
 
-/// `rel` をプロジェクトフォルダ基準で実体パスに解決し、開いてよい場所なら返す。
+/// サイドカーと opener が共有する起動時の実体パス。
+pub struct ProjectDir(PathBuf);
+
+impl ProjectDir {
+    pub fn at_startup(configured: &Path) -> std::io::Result<Self> {
+        configured.canonicalize().map(Self)
+    }
+
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn resolve(&self, rel: &str) -> Result<PathBuf, RpcErrorData> {
+        resolve_project_path(&self.0, rel)
+    }
+}
+
+/// 起動時に canonicalize したプロジェクトを基準に、開いてよい実体パスを返す。
 pub fn resolve_project_path(project: &Path, rel: &str) -> Result<PathBuf, RpcErrorData> {
     let rel_path = Path::new(rel);
     if rel.is_empty() || rel.starts_with(['/', '\\']) || rel_path.is_absolute() {
@@ -34,13 +51,6 @@ pub fn resolve_project_path(project: &Path, rel: &str) -> Result<PathBuf, RpcErr
         return Err(rejected("パスに使えない要素が含まれています"));
     }
 
-    let project = project.canonicalize().map_err(|_| {
-        RpcErrorData::new(
-            ErrorKind::NotFound,
-            "プロジェクトフォルダが見つかりません",
-            false,
-        )
-    })?;
     let target = project
         .join(rel_path)
         .canonicalize()
@@ -80,7 +90,7 @@ mod tests {
     }
 
     fn kind(project: &Path, rel: &str) -> Option<ErrorKind> {
-        resolve_project_path(project, rel)
+        resolve_project_path(&project.canonicalize().unwrap(), rel)
             .err()
             .map(|error| error.kind)
     }
@@ -90,11 +100,11 @@ mod tests {
         let dir = project();
         let root = dir.path().canonicalize().unwrap();
         assert_eq!(
-            resolve_project_path(dir.path(), "articles/a.md").unwrap(),
+            resolve_project_path(&root, "articles/a.md").unwrap(),
             root.join("articles/a.md")
         );
-        assert!(resolve_project_path(dir.path(), ".auto-note/history/a").is_ok());
-        assert!(resolve_project_path(dir.path(), ".auto-note/history/a/r.md").is_ok());
+        assert!(resolve_project_path(&root, ".auto-note/history/a").is_ok());
+        assert!(resolve_project_path(&root, ".auto-note/history/a/r.md").is_ok());
         for rel in [
             "articles/run.sh",
             ".auto-note/history/a/r.exe",
@@ -138,6 +148,27 @@ mod tests {
         assert_eq!(
             kind(dir.path(), "articles/missing.md"),
             Some(ErrorKind::NotFound)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn review2_f9_startup_project_survives_configured_symlink_retargeting() {
+        let first = project();
+        let second = project();
+        let config = tempfile::tempdir().unwrap();
+        let link = config.path().join("project");
+        std::os::unix::fs::symlink(first.path(), &link).unwrap();
+        let project = ProjectDir::at_startup(&link).unwrap();
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(second.path(), &link).unwrap();
+
+        let expected = first.path().canonicalize().unwrap();
+        assert_eq!(project.as_path(), expected);
+        assert_eq!(
+            project.resolve("articles/a.md").unwrap(),
+            expected.join("articles/a.md"),
+            "review2-f9: the opener must use the sidecar's startup project"
         );
     }
 
