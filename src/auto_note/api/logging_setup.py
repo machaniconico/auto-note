@@ -4,6 +4,7 @@ import json
 import logging
 import sys
 from datetime import datetime, timezone
+from io import TextIOWrapper
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -26,8 +27,13 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
-def configure_logging(log_dir: Path) -> logging.Logger:
-    log_dir.mkdir(parents=True, exist_ok=True)
+class _RotatingLogFile(RotatingFileHandler):
+    def _open(self) -> TextIOWrapper:
+        Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+        return super()._open()
+
+
+def configure_logging(log_dir: Path, *, delay: bool = False) -> logging.Logger:
     logger = logging.getLogger("auto_note.api")
     logger.setLevel(logging.INFO)
     logger.propagate = False
@@ -35,12 +41,13 @@ def configure_logging(log_dir: Path) -> logging.Logger:
         logger.removeHandler(handler)
         handler.close()
 
-    file_handler = RotatingFileHandler(
+    file_handler = _RotatingLogFile(
         log_dir / "sidecar.jsonl",
         maxBytes=1024 * 1024,
         backupCount=3,
         encoding="utf-8",
         errors="backslashreplace",
+        delay=delay,
     )
     stderr_handler = logging.StreamHandler(sys.stderr)
     formatter = JsonFormatter()

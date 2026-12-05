@@ -11,6 +11,7 @@ class ErrorKind(str, Enum):
     NOT_FOUND = "not_found"
     CONFLICT = "conflict"
     ARTICLE_PARSE = "article_parse"
+    IO = "io"
     BROWSER_LOGIN_REQUIRED = "browser_login_required"
     BROWSER_SELECTOR = "browser_selector"
     BROWSER_TIMEOUT = "browser_timeout"

@@ -15,6 +15,10 @@ from typing import BinaryIO, TextIO
 from .context import ApiContext
 from .jobs import JobManager
 from .logging_setup import configure_logging
+from .methods.articles import register_articles_methods
+from .methods.autosave import register_autosave_methods
+from .methods.history import register_history_methods
+from .methods.preview import register_preview_methods
 from .methods.system import register_system_methods, register_test_methods
 from .rpc import Dispatcher, Message
 
@@ -66,8 +70,14 @@ def _serve(
     rpc = Dispatcher(context)
     jobs = JobManager(context, send)
     register_system_methods(rpc, jobs, stop.set)
-    if enable_test_methods:
-        register_test_methods(rpc)
+    lock = Lock()
+    pause_before_restore = (
+        register_test_methods(rpc, send) if enable_test_methods else None
+    )
+    register_articles_methods(rpc, lock)
+    register_autosave_methods(rpc, lock)
+    register_history_methods(rpc, lock, pause_before_restore)
+    register_preview_methods(rpc)
 
     with ThreadPoolExecutor(thread_name_prefix="api-rpc") as executor:
 
@@ -115,7 +125,7 @@ def main() -> int:
 
     project_dir: Path = args.project_dir.resolve()
     log_dir: Path = args.log_dir or project_dir / ".auto-note" / "logs"
-    logger = configure_logging(log_dir)
+    logger = configure_logging(log_dir, delay=args.log_dir is None)
     limit_value = os.environ.get("AUTO_NOTE_API_MAX_LINE_BYTES", str(MAX_LINE_BYTES))
     try:
         limit = int(limit_value)

@@ -10,6 +10,7 @@ pub enum ErrorKind {
     NotFound,
     Conflict,
     ArticleParse,
+    Io,
     BrowserLoginRequired,
     BrowserSelector,
     BrowserTimeout,
@@ -55,5 +56,29 @@ impl RpcErrorData {
 
     pub(crate) fn closed() -> Self {
         Self::new(ErrorKind::Cancelled, "サイドカーを終了しています", false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn io_error_round_trips() {
+        let wire = json!({
+            "kind": "io",
+            "message": "ファイル操作に失敗しました。",
+            "hint": null,
+            "retryable": true,
+            "traceId": "1234567890abcdef1234567890abcdef",
+            "details": null
+        });
+
+        let error: RpcErrorData = serde_json::from_value(wire.clone()).unwrap();
+
+        assert_eq!(error.kind, ErrorKind::Io);
+        assert!(error.retryable);
+        assert_eq!(serde_json::to_value(error).unwrap(), wire);
     }
 }

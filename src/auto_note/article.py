@@ -54,6 +54,10 @@ def load_article(path: str | Path) -> Article:
 
 def _load_article_uncached(source: Path) -> Article:
     text = source.read_text(encoding="utf-8-sig")
+    return parse_article_text(text, source)
+
+
+def parse_article_text(text: str, source: Path) -> Article:
     metadata, body = split_frontmatter(text)
 
     title = _string_value(metadata.get("title"))

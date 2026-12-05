@@ -6,7 +6,7 @@ Tauri(Rust)が Python サイドカーを子プロセスとして起動し、stdi
 - 1 メッセージ = 1 行の JSON(NDJSON)。改行は `\n`。エンコーディングは常に UTF-8 で、OS のロケールに依存しない。
   - Rust は起動時に `PYTHONUTF8=1` と `PYTHONIOENCODING=utf-8` を設定する。サイドカーは入力を UTF-8 としてデコードする。
   - JSON は `ensure_ascii=False` で直列化し、孤立サロゲートを U+FFFD に置き換えてから UTF-8 で送る。
-- **親が受け取る stdout はプロトコル専用。** サイドカーは起動時に fd 1 を複製してプロトコル出力に確保し、fd 1 を fd 2 に差し替える。通常の stdout 出力は stderr に流れる。サイドカーのログは stderr とログファイルに出す。
+- **親が受け取る stdout はプロトコル専用。** サイドカーは起動時に fd 1 を複製してプロトコル出力に確保し、fd 1 を fd 2 に差し替える。通常の stdout 出力は stderr に流れる。サイドカーのログは stderr とログファイルに出す。既定のログファイルは初回のログ記録時に作る。
 - プロトコル出力の書き込みまたは flush が `OSError` で失敗したら、ログに記録し、終了コード 1 で終了する。
 - 1 メッセージの上限は 16 MiB。これを超える行を受け取ったら、その行を捨てて `-32700` を返す。
 - 起動コマンド(開発時): `<python> -m auto_note.api.server --project-dir <dir> [--log-dir <dir>]`
@@ -36,13 +36,16 @@ error = {"code": <int>, "message": "<日本語>", "data": {
 | -32000 | 業務エラー(下の一覧) | `ApiError` として送出される |
 | -32603 | `internal` | 想定していない例外。traceback はログにだけ残し、message には出さない |
 
-業務 kind の一覧: `validation` `not_found` `conflict` `article_parse` `browser_login_required` `browser_selector` `browser_timeout` `cancelled` `sidecar_restarted` `internal`
+業務 kind の一覧: `validation` `not_found` `conflict` `article_parse` `io` `browser_login_required` `browser_selector` `browser_timeout` `cancelled` `sidecar_restarted` `internal`
 
+- `io` はファイル操作の失敗を示す。P1 メソッドでは `retryable: true` を返す。
 - `sidecar_restarted` は Rust だけが生成する。サイドカーが再起動したとき、処理中だったリクエストをこれで失敗させる。
 - id が読めないリクエストへの応答は `"id": null` にする。
 - サイドカーが応答を JSON に直列化できない場合は、同じ id で `-32603` を返す。Rust が壊れた JSON 応答を受信した場合、トップレベルの id を復元できれば、対応するリクエストを kind `internal` で直ちに失敗させる。
 
-## 4. メソッド(P0)
+## 4. メソッド
+
+### P0
 | method | params | result |
 |---|---|---|
 | `system.hello` | `{"clientProtocol": 1, "clientVersion": "<str>"}` | `{"protocolVersion": 1, "appVersion": "<auto_note のバージョン>", "pid": <int>, "projectDir": "<絶対パス>"}`。`clientProtocol` が 1 でなければ kind `validation` |
@@ -59,6 +62,35 @@ error = {"code": <int>, "message": "<日本語>", "data": {
 - `job.progress` `{"jobId","step":<int>,"total":<int>|null,"message":"<日本語>"}`
 - `job.log` `{"jobId","level":"info|warn|error","message"}`
 - `job.done` `{"jobId","state":"done|failed|cancelled","result":...|null,"error":<error.data>|null}`。1 ジョブにつき必ず 1 回だけ送る。
+
+### P1
+
+型、エラーの詳細、保存と復元の手順は [P1 SPEC §3〜§7](p1-spec.md#3-共通規約) を参照。
+
+| method | params | result |
+|---|---|---|
+| `articles.list` | `{query?, status?, sort?, limit?, offset?}` | `{items, total, totalAll}` |
+| `articles.get` | `{path}` | `ArticleRef & {text, newline, bom, meta, parseError, autosave}` |
+| `articles.save` | `{path, text, baseHash}` | `ArticleRef & {changed, revisionId, autosaveCleared, meta, parseError}` |
+| `articles.create` | `{title, tags?, template?}` | `ArticleRef` |
+| `articles.duplicate` | `{path}` | 複製先の `ArticleRef` |
+| `articles.templates` | `{}` | `{templates: [{key, label}]}` |
+| `articles.setStatus` | `{path, baseHash, status}` | `ArticleRef` |
+| `articles.markPublished` | `{path, baseHash, url?}` | `ArticleRef` |
+| `articles.copyText` | `{path, part: "body" \| "tags" \| "full"}` | `{text}` |
+| `autosave.read` | `{path}` | `Autosave & {text}` |
+| `autosave.write` | `{path, text}` | `{written, cleared, sizeBytes, updatedAtMs}` |
+| `autosave.clear` | `{path}` | `{cleared}` |
+| `history.list` | `{path, ensureDir?}` | `{revisions: [{id, label, createdAtMs, sizeBytes}], dirAbsPath}` |
+| `history.read` | `{path, id}` | `{id, text}` |
+| `history.restore` | `{path, id}` | `ArticleRef & {beforeRestoreId}` |
+| `preview.render` | `{path, text}` | `{title, bodyMarkdown, tags, hashtags, summary, cover, stats, issues, parseError}` |
+| `test.pause` | `{point: "history.restore"}` | `{ok: true}`。次の復元を 1 回停止する |
+| `test.resume` | `{point: "history.restore"}` | `{ok: true}`。停止中の復元を再開する |
+
+- `ArticleRef` は `{path, name, absPath, hash, mtimeMs, sizeBytes}`。ハッシュはファイルの生バイト列の SHA-256。
+- `articles.save` の `baseHash: null` は、保存先に記事が存在しないことを要求する。
+- `test.pause` と `test.resume` は `--enable-test-methods` 指定時だけ使える。停止時に通知 `test.paused {point: "history.restore"}` を送り、最大 10 秒待つ。
 
 ## 5. Rust 側の責務
 - 起動したらすぐ `system.hello` を送る。`protocolVersion` が 1 でなければサイドカーを止め、起動エラーを UI に出す。

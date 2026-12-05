@@ -34,7 +34,9 @@ class ArticleReport:
         return not any(issue.level == "error" for issue in self.issues)
 
 
-def inspect_article(article: Article, *, append_tags: bool = False) -> ArticleReport:
+def inspect_article(
+    article: Article, *, append_tags: bool = False, check_images: bool = True
+) -> ArticleReport:
     body = body_with_tags(article) if append_tags else article.body
     stats = ArticleStats(
         title_chars=len(article.title),
@@ -43,7 +45,7 @@ def inspect_article(article: Article, *, append_tags: bool = False) -> ArticleRe
         tag_count=len(article.tags),
         reading_minutes=max(1, round(len(body) / 700)),
     )
-    issues = _issues_for(article, body)
+    issues = _issues_for(article, body, check_images=check_images)
     return ArticleReport(article=article, stats=stats, issues=issues)
 
 
@@ -105,7 +107,7 @@ def format_reports(reports: list[ArticleReport]) -> str:
     return "\n".join(lines).rstrip()
 
 
-def _issues_for(article: Article, body: str) -> list[Issue]:
+def _issues_for(article: Article, body: str, *, check_images: bool) -> list[Issue]:
     issues: list[Issue] = []
     if len(article.title) > 80:
         issues.append(Issue("warn", "タイトルが80文字を超えています。"))
@@ -121,6 +123,9 @@ def _issues_for(article: Article, body: str) -> list[Issue]:
         issues.append(Issue("warn", "公開済みですが published_url が空です。"))
     if re.search(r"(\bTODO\b|\bFIXME\b|下書き|要確認)", body, flags=re.I):
         issues.append(Issue("warn", "本文に未処理メモらしき文字があります。"))
+
+    if not check_images:
+        return issues
 
     for image in collect_article_images(article):
         if not image.ok:

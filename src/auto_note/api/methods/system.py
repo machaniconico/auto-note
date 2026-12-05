@@ -2,14 +2,21 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from threading import Event
+from threading import Event, Lock
 
 from auto_note import __version__
 
 from ..errors import ApiError, ErrorKind
 from ..jobs import JobControl, JobManager
-from ..rpc import Dispatcher, Result
-from ..schemas import CancelJobParams, DemoJobParams, EchoParams, HelloParams, Params
+from ..rpc import Dispatcher, Result, Send
+from ..schemas import (
+    CancelJobParams,
+    DemoJobParams,
+    EchoParams,
+    HelloParams,
+    Params,
+    PauseParams,
+)
 
 PROTOCOL_VERSION = 1
 
@@ -80,7 +87,45 @@ def register_system_methods(
         return Result({"jobId": job_id}, after_send=ready.set)
 
 
-def register_test_methods(rpc: Dispatcher) -> None:
+def register_test_methods(rpc: Dispatcher, send: Send) -> Callable[[], None]:
+    pause_lock = Lock()
+    pending = False
+    active: Event | None = None
+
+    @rpc.method("test.pause", PauseParams)
+    def pause(params: PauseParams) -> Result:
+        nonlocal pending
+        with pause_lock:
+            pending = True
+        return Result({"ok": True})
+
+    @rpc.method("test.resume", PauseParams)
+    def resume(params: PauseParams) -> Result:
+        with pause_lock:
+            if active is not None:
+                active.set()
+        return Result({"ok": True})
+
+    def pause_before_restore() -> None:
+        nonlocal pending, active
+        with pause_lock:
+            if not pending:
+                return
+            pending = False
+            active = resumed = Event()
+        try:
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "test.paused",
+                    "params": {"point": "history.restore"},
+                }
+            )
+            resumed.wait(10)
+        finally:
+            with pause_lock:
+                active = None
+
     @rpc.method("test.echo", EchoParams)
     def echo(params: EchoParams) -> Result:
         return Result({"text": params.text})
@@ -115,3 +160,5 @@ def register_test_methods(rpc: Dispatcher) -> None:
     def stdout_noise(params: Params) -> Result:
         os.write(1, b"noise\n")
         return Result({"ok": True})
+
+    return pause_before_restore

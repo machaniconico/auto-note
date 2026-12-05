@@ -4,6 +4,7 @@ const errorKinds = [
   "not_found",
   "conflict",
   "article_parse",
+  "io",
   "browser_login_required",
   "browser_selector",
   "browser_timeout",
