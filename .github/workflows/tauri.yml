@@ -13,6 +13,11 @@ concurrency:
   group: tauri-${{ github.ref }}
   cancel-in-progress: true
 
+# Windows runner の既定コードページ(cp1252)では日本語の出力で UnicodeEncodeError になる。
+# アプリ本体もサイドカーに PYTHONUTF8=1 を渡すので、CI でもそろえる。
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   python:
     name: python
@@ -148,10 +153,11 @@ jobs:
       - name: Web build
         working-directory: app/web
         run: npm run build
-      # tauri.conf.json の beforeBuildCommand が web build を再度走らせる(cwd = app/)。
+      # tauri.conf.json の beforeBuildCommand が web build を再度走らせる(cwd = app/web)。
       - name: Build NSIS installer
-        working-directory: app
-        run: npx --yes --prefix web @tauri-apps/cli@2 build --bundles nsis
+        # app/ で実行すると Tauri CLI が app/e2e/package.json をフロントのディレクトリと取り違えるため、app/web から実行する
+        working-directory: app/web
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
       # NOTE: python-build-standalone の sidecar 同梱は P0 では未実装。
       # そのためここでは installer(.exe)が生成されたことだけを検証する。
       - name: Verify installer exists
