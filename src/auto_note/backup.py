@@ -4,8 +4,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from pathlib import PurePosixPath
+import os
 import shutil
+import stat
 import zipfile
+
+
+_MAX_MEMBER_BYTES = 200 * 1024 * 1024
+_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -70,6 +76,7 @@ def inspect_backup(backup_path: Path) -> BackupInspection:
     total_bytes = 0
     has_settings = False
     has_ideas = False
+    seen: set[str] = set()
 
     with zipfile.ZipFile(backup_path) as archive:
         for info in archive.infolist():
@@ -78,8 +85,19 @@ def inspect_backup(backup_path: Path) -> BackupInspection:
             total_files += 1
             total_bytes += max(info.file_size, 0)
             normalized = _normalize_member_name(info.filename)
+            if info.file_size > _MAX_MEMBER_BYTES:
+                unsafe_files.append(f"oversized: {normalized} ({info.file_size} bytes)")
+                continue
             if not _safe_member_name(normalized):
                 unsafe_files.append(normalized or info.filename)
+                continue
+            duplicate_key = _restore_collision_key(normalized)
+            if duplicate_key in seen:
+                unsafe_files.append(f"duplicate: {normalized}")
+                continue
+            seen.add(duplicate_key)
+            if not _regular_zip_member(info):
+                unsafe_files.append(f"unsafe type: {normalized}")
                 continue
             if _restorable_normalized_member(normalized):
                 restorable_files.append(normalized)
@@ -91,6 +109,8 @@ def inspect_backup(backup_path: Path) -> BackupInspection:
                     has_ideas = True
             else:
                 ignored_files.append(normalized)
+    if total_bytes > _MAX_TOTAL_BYTES:
+        unsafe_files.append(f"oversized total: {total_bytes} bytes")
 
     return BackupInspection(
         backup=backup_path,
@@ -114,9 +134,32 @@ def verify_backup(backup_path: Path) -> list[str]:
     errors: list[str] = []
     if inspection.unsafe_files:
         errors.append(f"{len(inspection.unsafe_files)} unsafe file(s)")
+        errors.append(f"unsafe entries: {format_unsafe_backup_entries(inspection.unsafe_files)}")
     if not inspection.restorable_files:
         errors.append("no restorable articles/settings")
     return errors
+
+
+def format_unsafe_backup_entries(unsafe_files: list[str], *, limit: int = 3) -> str:
+    examples = unsafe_files[:limit]
+    text = "; ".join(examples)
+    if len(unsafe_files) > limit:
+        text += f"; ... {len(unsafe_files) - limit} more"
+    return text
+
+
+def backup_restore_blockers(inspection: BackupInspection) -> list[str]:
+    blockers: list[str] = []
+    if inspection.unsafe_files:
+        examples = format_unsafe_backup_entries(inspection.unsafe_files)
+        blockers.append(f"unsafe entries: {len(inspection.unsafe_files)} ({examples})")
+    if not inspection.restorable_files:
+        blockers.append("no restorable articles/settings")
+    return blockers
+
+
+def format_backup_restore_status(inspection: BackupInspection) -> str:
+    return "ready" if inspection.ok else "blocked"
 
 
 def format_backup_inspection(inspection: BackupInspection) -> str:
@@ -124,6 +167,7 @@ def format_backup_inspection(inspection: BackupInspection) -> str:
     lines = [
         "Backup inspection",
         f"Status: {status}",
+        f"Restore status: {format_backup_restore_status(inspection)}",
         f"Backup: {inspection.backup}",
         f"Total files: {inspection.total_files}",
         f"Total bytes: {inspection.total_bytes}",
@@ -134,6 +178,11 @@ def format_backup_inspection(inspection: BackupInspection) -> str:
         f"Ignored files: {len(inspection.ignored_files)}",
         f"Unsafe files: {len(inspection.unsafe_files)}",
     ]
+    blockers = backup_restore_blockers(inspection)
+    if blockers:
+        lines.append("")
+        lines.append("Restore blockers:")
+        lines.extend(f"- {blocker}" for blocker in blockers)
     if inspection.article_files:
         lines.append("")
         lines.append("Articles:")
@@ -163,32 +212,86 @@ def restore_backup(project_dir: Path, backup_path: Path, *, create_safety_backup
 
     inspection = inspect_backup(backup_path)
     if inspection.unsafe_files:
-        raise ValueError("backup contains unsafe entries. Inspect the backup before restoring.")
+        examples = format_unsafe_backup_entries(inspection.unsafe_files)
+        raise ValueError(
+            f"backup contains {len(inspection.unsafe_files)} unsafe entries: {examples}. "
+            "Inspect the backup before restoring."
+        )
     if not inspection.restorable_files:
         raise ValueError("backup has no restorable articles/settings.")
 
     with zipfile.ZipFile(backup_path) as archive:
         members = [info for info in archive.infolist() if _restorable_member(info.filename)]
+        clears_articles = any(
+            _normalize_member_name(info.filename) == "articles/"
+            or _normalize_member_name(info.filename).startswith("articles/")
+            for info in members
+        )
 
-        safety_backup = create_backup(project_dir) if create_safety_backup and _has_project_data(project_dir) else None
-        if any(info.filename == "articles/" or info.filename.startswith("articles/") for info in members):
-            articles_dir = project_dir / "articles"
-            if articles_dir.exists():
-                shutil.rmtree(articles_dir)
-            articles_dir.mkdir(parents=True, exist_ok=True)
-
+        safety_backup = (
+            create_backup(project_dir)
+            if (create_safety_backup or clears_articles) and _has_project_data(project_dir)
+            else None
+        )
+        staging: Path | None = None
         restored: list[str] = []
-        for info in members:
-            if info.is_dir():
-                continue
-            normalized = _normalize_member_name(info.filename)
-            target = _restore_target(project_dir, normalized)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(info) as source, target.open("wb") as destination:
-                shutil.copyfileobj(source, destination)
-            restored.append(normalized)
+        try:
+            staging = _make_unique_restore_staging(project_dir / ".auto-note")
+            for info in members:
+                if info.is_dir():
+                    continue
+                normalized = _normalize_member_name(info.filename)
+                target = _restore_target(staging, normalized)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(info) as source, target.open("wb") as destination:
+                    _bounded_extract(source, destination, max_bytes=max(info.file_size, 0) + 64)
+                restored.append(normalized)
+
+            try:
+                if clears_articles:
+                    articles_dir = project_dir / "articles"
+                    staged_articles = staging / "articles"
+                    _swap_restored_articles(articles_dir, staged_articles)
+                for normalized in restored:
+                    if normalized.startswith("articles/"):
+                        continue
+                    staged_path = _restore_target(staging, normalized)
+                    target = _restore_target(project_dir, normalized)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(staged_path, target)
+            except Exception:
+                if safety_backup is not None:
+                    if staging is not None:
+                        shutil.rmtree(staging, ignore_errors=True)
+                    try:
+                        restore_backup(project_dir, safety_backup, create_safety_backup=False)
+                    except Exception:
+                        pass
+                raise
+        except Exception as exc:
+            if safety_backup is not None:
+                try:
+                    setattr(exc, "safety_backup", safety_backup)
+                except Exception:
+                    pass
+            raise
+        finally:
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
 
     return BackupRestoreResult(backup=backup_path, safety_backup=safety_backup, restored_files=restored)
+
+
+def _bounded_extract(source, destination, *, max_bytes: int) -> None:
+    written = 0
+    while True:
+        chunk = source.read(65536)
+        if not chunk:
+            break
+        written += len(chunk)
+        if written > max_bytes:
+            raise ValueError("backup member is larger than its declared size; aborting restore")
+        destination.write(chunk)
 
 
 def _add_tree(archive: zipfile.ZipFile, root: Path, archive_root: str) -> None:
@@ -226,6 +329,15 @@ def _normalize_member_name(name: str) -> str:
     return name.replace("\\", "/")
 
 
+def _restore_collision_key(name: str) -> str:
+    return _normalize_member_name(name).casefold()
+
+
+def _regular_zip_member(info: zipfile.ZipInfo) -> bool:
+    mode = (info.external_attr >> 16) & 0o170000
+    return not mode or mode == stat.S_IFREG
+
+
 def _restore_target(project_dir: Path, name: str) -> Path:
     target = project_dir.joinpath(*PurePosixPath(name).parts).resolve()
     if target != project_dir and project_dir not in target.parents:
@@ -237,6 +349,53 @@ def _has_project_data(project_dir: Path) -> bool:
     if (project_dir / "articles").exists():
         return True
     return any((project_dir / relative).exists() for relative in (".auto-note/settings.json", ".auto-note/ideas.json"))
+
+
+def _make_unique_restore_staging(parent: Path) -> Path:
+    stem = f".restore-tmp-{datetime.now():%Y%m%d-%H%M%S-%f}"
+    path = parent / stem
+    for index in range(0, 1000):
+        candidate = path if index == 0 else parent / f"{stem}-{index:03d}"
+        try:
+            candidate.mkdir(parents=True, exist_ok=False)
+            return candidate
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"could not create a unique restore staging directory in {parent}")
+
+
+def _unique_restore_sibling(path: Path, suffix: str) -> Path:
+    stem = f".{path.name}-{suffix}-{datetime.now():%Y%m%d-%H%M%S-%f}"
+    candidate = path.parent / stem
+    if not candidate.exists():
+        return candidate
+    for index in range(1, 1000):
+        indexed = path.parent / f"{stem}-{index:03d}"
+        if not indexed.exists():
+            return indexed
+    raise FileExistsError(f"could not create a unique restore sibling name in {path.parent}")
+
+
+def _swap_restored_articles(articles_dir: Path, staged_articles: Path) -> None:
+    original_articles: Path | None = None
+    try:
+        if articles_dir.exists():
+            original_articles = _unique_restore_sibling(articles_dir, "restore-old")
+            articles_dir.rename(original_articles)
+        if staged_articles.exists():
+            staged_articles.rename(articles_dir)
+        else:
+            articles_dir.mkdir(parents=True, exist_ok=True)
+        if not articles_dir.exists():
+            raise FileNotFoundError(f"restored articles directory missing: {articles_dir}")
+    except Exception:
+        if original_articles is not None and original_articles.exists():
+            if articles_dir.exists():
+                shutil.rmtree(articles_dir)
+            original_articles.rename(articles_dir)
+        raise
+    if original_articles is not None:
+        shutil.rmtree(original_articles)
 
 
 def _unique_backup_path(backup_dir: Path, prefix: str) -> Path:

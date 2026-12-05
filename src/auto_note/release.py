@@ -7,6 +7,7 @@ import json
 import re
 import zipfile
 
+from .archive_safety import verify_zip_member_names, verify_zip_regular_entries
 from .paths import unique_path
 
 
@@ -74,13 +75,38 @@ def list_releases(project_dir: Path) -> list[Path]:
     return sorted(release_dir.glob("*.zip"), key=lambda path: path.stat().st_mtime, reverse=True)
 
 
+_RELEASE_VERIFY_CACHE: dict[tuple[str, int, int], list[str]] = {}
+
+
+def clear_release_verify_cache() -> None:
+    _RELEASE_VERIFY_CACHE.clear()
+
+
 def verify_release_package(package_path: Path) -> list[str]:
+    package_path = Path(package_path)
+    try:
+        stat = package_path.stat()
+    except OSError:
+        return _verify_release_package_uncached(package_path)
+    key = (str(package_path.resolve()), stat.st_mtime_ns, stat.st_size)
+    cached = _RELEASE_VERIFY_CACHE.get(key)
+    if cached is not None:
+        return list(cached)
+    result = _verify_release_package_uncached(package_path)
+    for stale in [k for k in _RELEASE_VERIFY_CACHE if k[0] == key[0] and k != key]:
+        _RELEASE_VERIFY_CACHE.pop(stale, None)
+    _RELEASE_VERIFY_CACHE[key] = result
+    return list(result)
+
+
+def _verify_release_package_uncached(package_path: Path) -> list[str]:
     errors: list[str] = []
     if not package_path.exists():
         return [f"package not found: {package_path}"]
     try:
         with zipfile.ZipFile(package_path) as archive:
-            names = set(archive.namelist())
+            name_list = archive.namelist()
+            names = set(name_list)
             for required in (
                 "RELEASE_MANIFEST.json",
                 "CHECKSUMS.txt",
@@ -91,7 +117,8 @@ def verify_release_package(package_path: Path) -> list[str]:
             ):
                 if required not in names:
                     errors.append(f"missing required file: {required}")
-            _verify_archive_paths(names, errors)
+            _verify_archive_paths(name_list, errors)
+            _verify_archive_entries(archive, errors)
             _verify_privacy_exclusions(names, errors)
             _verify_manifest(archive, names, errors)
             if "CHECKSUMS.txt" not in names:
@@ -115,14 +142,21 @@ def verify_release_package(package_path: Path) -> list[str]:
     return errors
 
 
-def _verify_archive_paths(names: set[str], errors: list[str]) -> None:
-    for name in sorted(names):
-        normalized = name.replace("\\", "/")
-        parts = [part for part in normalized.split("/") if part]
-        if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
-            errors.append(f"unsafe archive path: {name}")
-        if any(part == ".." for part in parts):
-            errors.append(f"unsafe archive path: {name}")
+def _verify_archive_paths(names: list[str], errors: list[str]) -> None:
+    errors.extend(
+        verify_zip_member_names(
+            names,
+            unsafe_label="unsafe archive path",
+            duplicate_label="duplicate archive path",
+            reject_empty=False,
+            reject_colons=False,
+            reject_non_normalized=False,
+        )
+    )
+
+
+def _verify_archive_entries(archive: zipfile.ZipFile, errors: list[str]) -> None:
+    errors.extend(verify_zip_regular_entries(archive))
 
 
 def _verify_privacy_exclusions(names: set[str], errors: list[str]) -> None:

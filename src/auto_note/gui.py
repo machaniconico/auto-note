@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import ctypes
-from dataclasses import replace
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 import hashlib
 import json
 import math
@@ -30,7 +30,15 @@ from .acceptance import (
 from .article import Article, ArticleError, body_with_tags, hashtags_for, load_article, text_bundle, write_text_atomic
 from .app_info import collect_app_info, format_app_info
 from .autosave import autosave_state, clear_autosave, has_newer_autosave, read_autosave, write_autosave
-from .backup import create_backup, format_backup_inspection, inspect_backup, list_backups, restore_backup
+from .backup import (
+    backup_restore_blockers,
+    create_backup,
+    format_backup_inspection,
+    format_backup_restore_status,
+    inspect_backup,
+    list_backups,
+    restore_backup,
+)
 from .commercial import (
     format_commercial_policy_review,
     format_commercial_readiness_report,
@@ -43,10 +51,12 @@ from .commercial_setup import (
     apply_commercial_setup_template,
     commercial_setup_completion,
     commercial_setup_missing_fields,
+    commercial_setup_next_actions,
     commercial_setup_next_field,
     commercial_setup_next_focus,
     commercial_setup_warnings,
     create_commercial_setup_template,
+    format_commercial_setup_apply_error,
     format_commercial_setup_apply_result,
     format_commercial_settings,
     list_commercial_setup_templates,
@@ -73,7 +83,7 @@ from .images import (
     missing_images,
     set_article_cover,
 )
-from .inspect import format_reports, inspect_article, inspect_path
+from .inspect import format_reports, inspect_article, inspect_file_cached, inspect_path
 from .improvement_plan import (
     ImprovementPlan,
     build_improvement_plan,
@@ -87,6 +97,7 @@ from .overview import build_overview, format_overview_report, list_overview_repo
 from .paths import unique_path
 from .preflight import format_preflight_report, run_preflight
 from .privacy import format_privacy_audit_report, has_privacy_audit_blockers, run_privacy_audit
+from .privacy_actions import privacy_failed_cleanup_apply_command
 from .publish_ready import PublishReadyItem, PublishReadyReport, format_publish_ready_report, run_publish_ready
 from .publish_queue import (
     PublishQueueReport,
@@ -199,11 +210,15 @@ from .troubleshoot import format_troubleshoot_report, run_troubleshoot
 from .workflow import (
     add_idea,
     clear_article_schedule,
+    due_scheduled_articles,
+    duplicate_article,
     export_calendar,
     format_calendar,
     format_calendar_export,
+    export_published_history_csv,
     format_ideas,
     format_plan,
+    format_published_history,
     list_calendar_exports,
     load_ideas,
     mark_article_published,
@@ -330,26 +345,26 @@ UI_DENSITY_VALUES = {
 }
 _DPI_AWARENESS_ENABLED = False
 UI_COLORS = {
-    "bg": "#eef3f8",
+    "bg": "#e9eef6",
     "surface": "#ffffff",
-    "surface_alt": "#f6f8fb",
-    "surface_hover": "#edf4f7",
-    "surface_strong": "#e8f7f3",
-    "surface_selected": "#e6f4ef",
+    "surface_alt": "#f3f6fb",
+    "surface_hover": "#e9f2f1",
+    "surface_strong": "#e3f5f0",
+    "surface_selected": "#dcf0ea",
     "text_bg": "#fbfdff",
     "ink": "#101828",
-    "muted": "#667085",
-    "line": "#d6dee8",
-    "line_strong": "#bac6d5",
-    "chrome": "#111827",
-    "chrome_alt": "#263142",
+    "muted": "#5d6b7e",
+    "line": "#d4dce7",
+    "line_strong": "#b3c0d1",
+    "chrome": "#0f1b2c",
+    "chrome_alt": "#233349",
     "chrome_muted": "#cbd5e1",
-    "chrome_chip": "#202b3d",
+    "chrome_chip": "#1c2a3f",
     "accent": "#0f766e",
     "accent_hover": "#0d5f59",
     "accent_pressed": "#0a4e49",
     "accent_soft": "#dff7f2",
-    "focus": "#99f6e4",
+    "focus": "#2dd4bf",
     "danger": "#dc2626",
     "danger_soft": "#fee2e2",
     "warn": "#b45309",
@@ -360,12 +375,13 @@ UI_COLORS = {
     "ok_soft": "#dff3ed",
 }
 STATUS_COLORS = {
-    "draft": ("#f3f4f6", "#374151"),
-    "ready": ("#e7f0ff", "#174ea6"),
-    "scheduled": ("#fff4db", "#8a4f00"),
-    "published": ("#dff3ed", "#105f54"),
+    "draft": ("#eef1f5", "#3f4a5a"),
+    "ready": ("#e3edff", "#1d4fa6"),
+    "scheduled": ("#fdf0d2", "#8a5200"),
+    "published": ("#d8f1e9", "#0c6353"),
 }
 AUTOSAVE_INTERVAL_MS = 30_000
+SCHEDULED_PUBLISH_INTERVAL_MS = 60_000
 
 
 def _normalise_ui_density(value: str) -> str:
@@ -599,13 +615,14 @@ def _style_text_widget(widget: tk.Text, *, code: bool = False) -> None:
         background=UI_COLORS["text_bg"],
         foreground=UI_COLORS["ink"],
         insertbackground=UI_COLORS["accent"],
+        insertwidth=2,
         selectbackground=UI_COLORS["accent_soft"],
         selectforeground=UI_COLORS["ink"],
-        relief=tk.FLAT,
+        relief="flat",
         borderwidth=0,
         highlightthickness=1,
         highlightbackground=UI_COLORS["line"],
-        highlightcolor=UI_COLORS["focus"],
+        highlightcolor=UI_COLORS["accent"],
         padx=10,
         pady=10,
         spacing1=UI_TEXT_SPACING_TOP,
@@ -622,6 +639,19 @@ def _release_check_report_path(project_dir: Path) -> Path:
     reports_dir = _release_check_reports_dir(project_dir)
     reports_dir.mkdir(parents=True, exist_ok=True)
     return unique_path(reports_dir / f"release-check-{datetime.now():%Y%m%d-%H%M%S}.txt")
+
+
+def _home_operation_report_path(project_dir: Path) -> Path:
+    reports_dir = _release_check_reports_dir(project_dir)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    return unique_path(reports_dir / f"home-operation-{datetime.now():%Y%m%d-%H%M%S}.txt")
+
+
+def _list_home_operation_reports(project_dir: Path) -> list[Path]:
+    reports_dir = _release_check_reports_dir(project_dir)
+    if not reports_dir.exists():
+        return []
+    return sorted(reports_dir.glob("home-operation-*.txt"), key=lambda path: path.stat().st_mtime, reverse=True)
 
 
 def _list_release_check_reports(project_dir: Path) -> list[Path]:
@@ -820,6 +850,33 @@ def launch_gui(project_dir: Path, *, safe_display: bool = False) -> int:
     return 0
 
 
+@dataclass
+class HomeBundle:
+    """Project-derived results for a home refresh, computed off the Tk thread by
+    _compute_home_bundle and applied to widgets on the main thread by
+    _apply_home_bundle. Contains NO Tk objects so it is safe to build on a
+    worker thread."""
+
+    articles: list
+    counts: dict
+    readiness: object
+    quickstart: object
+    action_plan: object
+    first_run_report: object
+    gui_log_status: tuple
+    calendar_text: str
+
+
+def _import_browser():
+    """Lazily import the optional Playwright-backed browser module. Kept as a
+    module-level seam so the GUI never hard-imports playwright at startup and
+    tests can monkeypatch it. Raises ModuleNotFoundError(name='playwright...')
+    when Playwright is not installed."""
+    from . import browser
+
+    return browser
+
+
 def smoke_gui(project_dir: Path, *, safe_display: bool = False) -> str:
     project_dir = _clean_path(project_dir)
     _enable_windows_dpi_awareness()
@@ -828,6 +885,23 @@ def smoke_gui(project_dir: Path, *, safe_display: bool = False) -> str:
         app = AutoNoteApp(project_dir, ui_density_override="large" if safe_display else None)
         app.withdraw()
         app.update_idletasks()
+        # The home refresh now computes on a worker thread (see _do_refresh_home).
+        # Drain it deterministically so the home widgets are populated before this
+        # smoke check reads them — same event-pump mechanism the threaded-button
+        # tests rely on. update_idletasks() alone does not run the after(50) poller
+        # or the worker, so pump full update() until the worker has applied.
+        import time as _time
+
+        _home_deadline = _time.monotonic() + 15
+        while (
+            getattr(app, "_home_refresh_thread", None) is not None
+            and _time.monotonic() < _home_deadline
+        ):
+            app.update()
+            _time.sleep(0.01)
+        app.update_idletasks()
+        app._load_check_tab_once()
+        app._load_diagnostics_tab_once()
         tabs = len(app.notebook.tabs())
         articles = len(app.article_paths)
         first_run_items = len(app.first_run_tree.get_children()) if hasattr(app, "first_run_tree") else 0
@@ -922,6 +996,11 @@ def smoke_gui(project_dir: Path, *, safe_display: bool = False) -> str:
             1
             for item in app.command_palette_actions()
             if item[0] == "運用要約コピー"
+        )
+        home_operation_save_actions = sum(
+            1
+            for item in app.command_palette_actions()
+            if item[0] == "運用要約保存"
         )
         home_progress_chars = len(app.home_progress_summary_var.get()) if hasattr(app, "home_progress_summary_var") else 0
         home_progress_stage_chars = (
@@ -1046,6 +1125,7 @@ def smoke_gui(project_dir: Path, *, safe_display: bool = False) -> str:
             f"home_operation_chars={home_operation_chars}, "
             f"home_operation_pill_chars={home_operation_pill_chars}, "
             f"home_operation_copy_actions={home_operation_copy_actions}, "
+            f"home_operation_save_actions={home_operation_save_actions}, "
             f"home_progress_chars={home_progress_chars}, "
             f"home_progress_stage_chars={home_progress_stage_chars}, "
             f"home_progress_action_items={home_progress_action_items}, "
@@ -1165,6 +1245,7 @@ class AutoNoteApp(tk.Tk):
         self.display_safe_mode_reason = "requested" if self.display_safe_mode else ""
         self.display_safe_mode_warnings: list[str] = []
         self.article_paths: list[Path] = []
+        self._articles_fingerprint: tuple | None = None
         self.selected_article: Article | None = None
         self.idea_ids: list[int] = []
         self._notification_job: str | None = None
@@ -1180,6 +1261,38 @@ class AutoNoteApp(tk.Tk):
         self._last_improvement_plan: ImprovementPlan | None = None
         self._last_article_focus_plan: ImprovementPlan | None = None
         self._release_check_thread: threading.Thread | None = None
+        self._commercial_readiness_thread: threading.Thread | None = None
+        self._readiness_thread: threading.Thread | None = None
+        self._quickstart_thread: threading.Thread | None = None
+        self._quickstart_result: tuple[object | None, str, Exception | None] | None = None
+        self._quickstart_result_lock = threading.Lock()
+        self._quickstart_poll_job: str | None = None
+        self._home_refresh_thread: threading.Thread | None = None
+        self._home_refresh_result: tuple[HomeBundle | None, Exception | None] | None = None
+        self._home_refresh_lock = threading.Lock()
+        self._home_refresh_poll_job: str | None = None
+        self._home_refresh_rerun = False
+        self._browser_post_thread: threading.Thread | None = None
+        self._browser_post_result: tuple[str | None, Exception | None] | None = None
+        self._browser_post_lock = threading.Lock()
+        self._browser_post_poll_job: str | None = None
+        self._browser_close_event: threading.Event | None = None
+        self._browser_post_publish = False
+        self._browser_post_articles: list[Article] = []
+        self._browser_post_batch = False
+        self._browser_post_silent = False
+        self._browser_post_events: list[str] = []
+        self._browser_post_screenshot_dir: Path | None = None
+        self._scheduled_publish_job: str | None = None
+        self._scheduled_publish_warned = False
+        self._auto_publish_attempted: set[str] = set()
+        self._auto_publish_pending: dict[str, datetime] = {}
+        self._auto_publish_cancelled: set[str] = set()
+        self._auto_publish_grace_seconds = (
+            max(0, getattr(self.settings, "auto_publish_grace_minutes", 5)) * 60
+        )
+        self._check_all_loaded = False
+        self._diagnostics_loaded = False
         self.editor_dirty = False
         self._restoring_selection = False
         self._home_sales_next_step = None
@@ -1195,15 +1308,11 @@ class AutoNoteApp(tk.Tk):
         self._bind_shortcuts()
         self.report_callback_exception = self.handle_callback_exception
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-        self.refresh_articles()
-        self.refresh_ideas()
-        self.refresh_schedule()
-        self.refresh_home()
-        self.refresh_first_run_panel()
-        self.refresh_review_panel()
-        self.refresh_help()
-        self.run_check_all(show_popup=False)
-        self.run_diagnostics_to_tab()
+        # Defer the initial data load to the first idle tick so the window paints
+        # immediately instead of freezing before first paint. update_idletasks()
+        # (used by smoke_gui) and the mainloop both flush this, so behavior is
+        # unchanged for tests and real launches alike.
+        self.after_idle(self._initial_refresh)
         if self.display_safe_mode:
             if self.display_safe_mode_reason == "auto-readability":
                 message = "表示を自動補正: 文字が潰れそうなため大きめ表示で起動しました"
@@ -1215,6 +1324,46 @@ class AutoNoteApp(tk.Tk):
             )
         self.after(350, self.show_onboarding_if_needed)
         self.schedule_autosave()
+        # Opt-in scheduled auto-publish poller. after(ms) timers are not run by
+        # smoke_gui's update_idletasks(), so this never fires under tests.
+        self._scheduled_publish_job = self.after(
+            SCHEDULED_PUBLISH_INTERVAL_MS, self._check_scheduled_publish
+        )
+
+    def _initial_refresh(self) -> None:
+        # Runs once on the first idle tick after construction (see __init__).
+        self.refresh_articles()
+        self.refresh_ideas()
+        self.refresh_schedule()
+        self.refresh_home()
+        self.refresh_first_run_panel()
+        self.refresh_review_panel()
+        self.refresh_help()
+
+    def _on_notebook_tab_changed(self, _event=None) -> None:
+        selected = str(self.notebook.select())
+        if selected == str(self.check_tab):
+            self._load_check_tab_once()
+        elif selected == str(self.diagnostics_tab):
+            self._load_diagnostics_tab_once()
+
+    def _load_check_tab_once(self) -> None:
+        if self._check_all_loaded:
+            return
+        if hasattr(self, "check_text") and self.check_text.get("1.0", tk.END).strip():
+            self._check_all_loaded = True
+            return
+        self._check_all_loaded = True
+        self.run_check_all(show_popup=False)
+
+    def _load_diagnostics_tab_once(self) -> None:
+        if self._diagnostics_loaded:
+            return
+        if hasattr(self, "diagnostics_text") and self.diagnostics_text.get("1.0", tk.END).strip():
+            self._diagnostics_loaded = True
+            return
+        self._diagnostics_loaded = True
+        self.run_diagnostics_to_tab()
 
     def _active_ui_density(self) -> str:
         return self.display_density_override or _normalise_ui_density(getattr(self.settings, "ui_density", "comfortable"))
@@ -1261,11 +1410,43 @@ class AutoNoteApp(tk.Tk):
         style.configure("Surface.TFrame", background=surface)
         style.configure("HomeLead.TFrame", background=UI_COLORS["surface_strong"])
         style.configure("HomeSnapshot.TFrame", background=surface)
-        style.configure("HomeSnapshotTile.TFrame", background=surface_alt)
+        style.configure(
+            "HomeSnapshotTile.TFrame",
+            background=surface_alt,
+            bordercolor=line,
+            lightcolor=line,
+            darkcolor=line,
+            borderwidth=1,
+            relief="solid",
+        )
         style.configure("HomeOperation.TFrame", background=surface)
-        style.configure("HomeOperationTile.TFrame", background=surface_alt)
-        style.configure("ArticleFocus.TFrame", background=surface_alt)
-        style.configure("Elevated.TFrame", background=surface, relief="flat", borderwidth=1)
+        style.configure(
+            "HomeOperationTile.TFrame",
+            background=surface_alt,
+            bordercolor=line,
+            lightcolor=line,
+            darkcolor=line,
+            borderwidth=1,
+            relief="solid",
+        )
+        style.configure(
+            "ArticleFocus.TFrame",
+            background=surface_alt,
+            bordercolor=line,
+            lightcolor=line,
+            darkcolor=line,
+            borderwidth=1,
+            relief="solid",
+        )
+        style.configure(
+            "Elevated.TFrame",
+            background=surface,
+            bordercolor=line,
+            lightcolor=line,
+            darkcolor=line,
+            borderwidth=1,
+            relief="solid",
+        )
         style.configure("Toolbar.TFrame", background=surface_alt)
         style.configure("Chrome.TFrame", background=chrome)
         style.configure("ChromeAlt.TFrame", background=chrome_alt)
@@ -1388,7 +1569,7 @@ class AutoNoteApp(tk.Tk):
         style.map(
             "TNotebook.Tab",
             background=[("selected", surface), ("active", selected)],
-            foreground=[("selected", primary), ("active", primary)],
+            foreground=[("selected", accent), ("active", primary)],
         )
         style.configure(
             "TEntry",
@@ -1440,31 +1621,38 @@ class AutoNoteApp(tk.Tk):
         )
         style.configure(
             "Treeview.Heading",
-            background=surface_alt,
+            background="#ecf1f8",
             foreground=muted,
             font=(font, UI_SMALL_TEXT_SIZE),
             padding=(8, 10),
             relief="flat",
         )
-        style.map("Treeview", background=[("selected", selected)], foreground=[("selected", primary)])
+        style.map("Treeview.Heading", background=[("active", "#e2e9f3")])
+        style.map("Treeview", background=[("selected", selected)], foreground=[("selected", UI_COLORS["ink"])])
         style.configure(
             "Vertical.TScrollbar",
-            background=surface_alt,
+            background="#c2cedd",
             troughcolor=bg,
             arrowcolor=muted,
             bordercolor=bg,
             lightcolor=bg,
             darkcolor=bg,
+            borderwidth=0,
+            relief="flat",
         )
+        style.map("Vertical.TScrollbar", background=[("active", "#a8b8cb"), ("pressed", "#a8b8cb")])
         style.configure(
             "Horizontal.TScrollbar",
-            background=surface_alt,
+            background="#c2cedd",
             troughcolor=bg,
             arrowcolor=muted,
             bordercolor=bg,
             lightcolor=bg,
             darkcolor=bg,
+            borderwidth=0,
+            relief="flat",
         )
+        style.map("Horizontal.TScrollbar", background=[("active", "#a8b8cb"), ("pressed", "#a8b8cb")])
         style.configure("TProgressbar", background=accent, troughcolor=surface_alt, borderwidth=0)
         style.configure(
             "TButton",
@@ -1475,6 +1663,7 @@ class AutoNoteApp(tk.Tk):
             bordercolor=line,
             lightcolor=line,
             darkcolor=line,
+            focuscolor=UI_COLORS["focus"],
         )
         style.map("TButton", background=[("active", selected), ("pressed", "#d9ece8")])
         style.configure(
@@ -1486,10 +1675,12 @@ class AutoNoteApp(tk.Tk):
             bordercolor=line,
             lightcolor=line,
             darkcolor=line,
+            focuscolor=UI_COLORS["focus"],
         )
         style.map(
             "Secondary.TButton",
             background=[("active", UI_COLORS["surface_hover"]), ("pressed", selected)],
+            bordercolor=[("active", line_strong)],
         )
         style.configure(
             "Primary.TButton",
@@ -1498,15 +1689,16 @@ class AutoNoteApp(tk.Tk):
             background=accent,
             foreground="#ffffff",
             borderwidth=0,
+            focuscolor="#d7fbf4",
         )
         style.map(
             "Primary.TButton",
             background=[
                 ("active", UI_COLORS["accent_hover"]),
                 ("pressed", UI_COLORS["accent_pressed"]),
-                ("disabled", "#8acfc5"),
+                ("disabled", "#9ed3cb"),
             ],
-            foreground=[("disabled", "#ecfdf5")],
+            foreground=[("disabled", "#f0fdfa")],
         )
         style.configure(
             "Quiet.TButton",
@@ -1514,6 +1706,7 @@ class AutoNoteApp(tk.Tk):
             font=(font, UI_TEXT_SIZE, UI_CONTROL_FONT_WEIGHT),
             background=chrome_alt,
             foreground="#ffffff",
+            focuscolor="#d7fbf4",
         )
         style.map("Quiet.TButton", background=[("active", "#2b394c"), ("pressed", "#34445a")])
         style.configure(
@@ -1521,7 +1714,11 @@ class AutoNoteApp(tk.Tk):
             padding=UI_DANGER_BUTTON_PADDING,
             font=(font, UI_TEXT_SIZE, UI_CONTROL_FONT_WEIGHT),
             background=UI_COLORS["danger_soft"],
-            foreground="#991b1b",
+            foreground="#b91c1c",
+            bordercolor="#fecaca",
+            lightcolor="#fecaca",
+            darkcolor="#fecaca",
+            focuscolor=UI_COLORS["focus"],
         )
         style.map("Danger.TButton", background=[("active", "#fecaca"), ("pressed", "#fca5a5")])
         style.configure("TLabelframe", background=surface, padding=14, relief="flat", borderwidth=0)
@@ -1717,6 +1914,7 @@ class AutoNoteApp(tk.Tk):
         self._build_settings_tab()
         self._build_diagnostics_tab()
         self._build_help_tab()
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab_changed, add="+")
         self._build_notification_bar(shell)
         self._refresh_manual_readability_widgets()
 
@@ -1884,6 +2082,11 @@ class AutoNoteApp(tk.Tk):
             text="要約コピー",
             command=self.copy_home_operation_summary_action,
         ).grid(row=3, column=0, sticky=tk.EW, pady=(6, 0))
+        ttk.Button(
+            operation_actions,
+            text="要約保存",
+            command=self.save_home_operation_summary_action,
+        ).grid(row=4, column=0, sticky=tk.EW, pady=(6, 0))
 
         self.home_operation_vars: dict[str, tk.StringVar] = {}
         self.home_operation_pills: dict[str, tk.Label] = {}
@@ -2519,6 +2722,9 @@ class AutoNoteApp(tk.Tk):
             ("投稿ヘルパーを開く", self.open_helper, "Primary.TButton"),
             ("ログイン安全ガイド", self.show_note_login_safety_action),
             ("投稿キュー", self.publish_queue_to_tab),
+            ("公開実績", self.show_published_history_action),
+            ("公開実績CSV", self.export_published_history_action),
+            ("予約公開を中止", self.cancel_scheduled_auto_publish),
             ("運用サマリー", self.run_overview_to_tab),
             ("予定ICS出力", self.export_calendar_action),
             ("初回チェック", self.run_first_run_to_tab),
@@ -2846,6 +3052,9 @@ class AutoNoteApp(tk.Tk):
         ttk.Button(table_buttons, text="本文コピー", command=lambda: self.copy_selected("body")).pack(
             side=tk.LEFT, padx=6
         )
+        ttk.Button(table_buttons, text="複製", command=self.duplicate_selected_article_action).pack(
+            side=tk.LEFT, padx=6
+        )
         ttk.Button(table_buttons, text="投稿キュー", command=self.publish_queue_to_tab).pack(side=tk.LEFT, padx=6)
 
         self.title_var = tk.StringVar(value="記事を選択してください")
@@ -2964,6 +3173,18 @@ class AutoNoteApp(tk.Tk):
         box = ttk.LabelFrame(parent, text="投稿")
         box.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
         ttk.Button(box, text="投稿ヘルパー", style="Primary.TButton", command=self.open_helper).pack(
+            fill=tk.X, pady=(0, 6)
+        )
+        ttk.Button(box, text="ブラウザで下書き作成", command=self.post_to_browser_action).pack(
+            fill=tk.X, pady=(0, 6)
+        )
+        ttk.Button(
+            box, text="ブラウザで公開", command=lambda: self.post_to_browser_action(publish=True)
+        ).pack(fill=tk.X, pady=(0, 6))
+        ttk.Button(box, text="ブラウザで一括公開", command=self.batch_post_to_browser_action).pack(
+            fill=tk.X, pady=(0, 6)
+        )
+        ttk.Button(box, text="ブラウザでドライラン", command=self.dry_run_to_browser_action).pack(
             fill=tk.X, pady=(0, 6)
         )
         ttk.Button(box, text="投稿準備", command=self.publish_ready_selected_to_tab).pack(fill=tk.X, pady=(0, 6))
@@ -3274,6 +3495,12 @@ class AutoNoteApp(tk.Tk):
         self.default_status_var = tk.StringVar(value=self.settings.default_status)
         self.append_tags_var = tk.BooleanVar(value=self.settings.append_tags_by_default)
         self.open_note_var = tk.BooleanVar(value=self.settings.open_note_with_helper)
+        self.auto_publish_scheduled_var = tk.BooleanVar(
+            value=getattr(self.settings, "auto_publish_scheduled", False)
+        )
+        self.auto_publish_grace_var = tk.StringVar(
+            value=str(getattr(self.settings, "auto_publish_grace_minutes", 5))
+        )
         self.article_glob_var = tk.StringVar(value=self.settings.article_glob)
         self.ui_density_var = tk.StringVar(value=_ui_density_label(self.settings.ui_density))
         self.support_contact_var = tk.StringVar(value=self.settings.support_contact)
@@ -3345,13 +3572,22 @@ class AutoNoteApp(tk.Tk):
         ttk.Checkbutton(form, text="投稿ヘルパー起動時にnote投稿画面も開く", variable=self.open_note_var).grid(
             row=12, column=1, sticky=tk.W, pady=8
         )
+        ttk.Checkbutton(
+            form,
+            text="予約時刻になったら自動でブラウザ公開する（要noteログイン・Playwright）",
+            variable=self.auto_publish_scheduled_var,
+        ).grid(row=13, column=1, sticky=tk.W, pady=8)
+        ttk.Label(form, text="予約自動公開の猶予（分）").grid(row=14, column=0, sticky=tk.W, pady=8)
+        ttk.Entry(form, textvariable=self.auto_publish_grace_var, width=8).grid(
+            row=14, column=1, sticky=tk.W, pady=8
+        )
         self.commercial_terms_reviewed_check = ttk.Checkbutton(
             form,
             text="利用条件/商用方針を販売前に確認済み",
             variable=self.commercial_terms_reviewed_var,
         )
         self.commercial_terms_reviewed_check.grid(
-            row=13, column=1, sticky=tk.W, pady=8
+            row=15, column=1, sticky=tk.W, pady=8
         )
         self.commercial_support_scope_check = ttk.Checkbutton(
             form,
@@ -3359,13 +3595,13 @@ class AutoNoteApp(tk.Tk):
             variable=self.commercial_support_scope_var,
         )
         self.commercial_support_scope_check.grid(
-            row=14,
+            row=16,
             column=1,
             sticky=tk.W,
             pady=8,
         )
         progress_panel = ttk.Frame(form, style="Surface.TFrame")
-        progress_panel.grid(row=15, column=1, sticky=tk.EW, pady=(2, 8))
+        progress_panel.grid(row=17, column=1, sticky=tk.EW, pady=(2, 8))
         ttk.Label(progress_panel, textvariable=self.commercial_progress_var, style="Surface.TLabel").pack(
             anchor=tk.W,
             fill=tk.X,
@@ -3377,7 +3613,7 @@ class AutoNoteApp(tk.Tk):
         )
         self._build_commercial_setup_checklist(progress_panel)
         setup_actions = ttk.Frame(form, style="Surface.TFrame")
-        setup_actions.grid(row=16, column=1, sticky=tk.EW, pady=8)
+        setup_actions.grid(row=18, column=1, sticky=tk.EW, pady=8)
         ttk.Button(setup_actions, text="セットアップウィザード", command=lambda: self.show_setup_wizard(force=True)).pack(
             side=tk.LEFT
         )
@@ -3576,13 +3812,21 @@ class AutoNoteApp(tk.Tk):
             return
         self._run_action_plan_step(step)
 
+    def _copy_to_clipboard(self, text: str) -> None:
+        # Must use update() (not update_idletasks()) so the selection-request events
+        # that hand data to the OS clipboard manager are processed. TclError is
+        # intentionally propagated so guarded call sites can report a real failure
+        # instead of showing a false "copied" message.
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update()
+
     def copy_selected_home_action_command(self) -> None:
         step = self._selected_home_action_step()
         if step is None or not step.command:
             self.notify("コピーできるCLIがありません", level="warning")
             return
-        self.clipboard_clear()
-        self.clipboard_append(step.command)
+        self._copy_to_clipboard(step.command)
         self.notify("CLIコマンドをコピーしました", level="success")
 
     def _build_diagnostics_tab(self) -> None:
@@ -4172,8 +4416,7 @@ class AutoNoteApp(tk.Tk):
         if item is None or not item.command:
             self.notify("コピーできるCLIがありません", level="warning")
             return
-        self.clipboard_clear()
-        self.clipboard_append(item.command)
+        self._copy_to_clipboard(item.command)
         self.notify("CLIコマンドをコピーしました", level="success")
 
     def _configure_review_tree_tags(self) -> None:
@@ -4666,13 +4909,36 @@ class AutoNoteApp(tk.Tk):
 
     def refresh_articles(self) -> None:
         self.articles_dir.mkdir(parents=True, exist_ok=True)
-        paths = sorted(
-            self.articles_dir.glob(self.settings.article_glob),
-            key=lambda path: path.stat().st_mtime,
-            reverse=True,
-        )
-        selected_path = self.selected_article.source if self.selected_article else None
+        stats: dict[Path, "os.stat_result"] = {}
+        for path in self.articles_dir.glob(self.settings.article_glob):
+            try:
+                stats[path] = path.stat()
+            except OSError:
+                continue
+        paths = sorted(stats, key=lambda path: stats[path].st_mtime, reverse=True)
+        # Always keep the cheap synchronous contract: callers read
+        # self.article_paths immediately after refresh_articles().
         self.article_paths = paths
+
+        # Dirty-fingerprint guard: skip the expensive per-row load_article +
+        # tree teardown/rebuild when the directory listing, the active filters,
+        # and the tag setting are all unchanged since the last rebuild and the
+        # tree is already populated. The trailing on_select_article() side
+        # effect (which several callers depend on) is preserved on both paths.
+        status_filter = self.status_filter_var.get() if hasattr(self, "status_filter_var") else "all"
+        article_filter = self.article_filter_var.get() if hasattr(self, "article_filter_var") else ""
+        fingerprint: tuple = (
+            tuple((p.name, stats[p].st_mtime_ns, stats[p].st_size) for p in paths),
+            status_filter,
+            article_filter,
+            self.settings.append_tags_by_default,
+        )
+        if fingerprint == self._articles_fingerprint and self.article_tree.get_children():
+            self.on_select_article()
+            return
+        self._articles_fingerprint = fingerprint
+
+        selected_path = self.selected_article.source if self.selected_article else None
         self.article_tree.delete(*self.article_tree.get_children())
 
         selected_item = ""
@@ -4682,7 +4948,7 @@ class AutoNoteApp(tk.Tk):
                 article = load_article(path)
                 if not self.article_matches_filters(article):
                     continue
-                report = inspect_article(article, append_tags=self.settings.append_tags_by_default)
+                report = inspect_file_cached(path, append_tags=self.settings.append_tags_by_default)
                 values = (
                     STATUS_LABELS.get(article.status, article.status or "draft"),
                     _issue_summary(report),
@@ -4747,7 +5013,7 @@ class AutoNoteApp(tk.Tk):
         path = Path(selection[0])
         try:
             self._set_selected_article(load_article(path))
-        except ArticleError as exc:
+        except (ArticleError, OSError, UnicodeDecodeError) as exc:
             messagebox.showerror("読み込みエラー", str(exc))
             self._set_selected_article(None)
 
@@ -5198,7 +5464,7 @@ class AutoNoteApp(tk.Tk):
                 self.refresh_home()
                 self.refresh_review_panel()
                 self.run_check_all(show_popup=False)
-            except (OSError, ArticleError) as exc:
+            except (OSError, ArticleError, UnicodeDecodeError) as exc:
                 self.notify("メタ情報の保存に失敗しました", level="error")
                 messagebox.showerror("メタ情報エラー", str(exc))
                 return
@@ -5368,7 +5634,7 @@ class AutoNoteApp(tk.Tk):
                     set_article_cover(article.source, imported.relative_path)
                     self._set_selected_article(load_article(article.source))
                     self.refresh_articles()
-                except (OSError, ArticleError) as exc:
+                except (OSError, ArticleError, UnicodeDecodeError) as exc:
                     self.notify("cover設定に失敗しました", level="error")
                     messagebox.showerror("cover設定エラー", str(exc))
                     return
@@ -5380,7 +5646,7 @@ class AutoNoteApp(tk.Tk):
             return
         try:
             self._set_selected_article(load_article(article.source))
-        except ArticleError as exc:
+        except (ArticleError, OSError, UnicodeDecodeError) as exc:
             self._set_editor(_read_text(article.source))
             self.notify("記事の再読み込みに失敗しました", level="error")
             messagebox.showerror("再読み込みエラー", str(exc))
@@ -5393,7 +5659,64 @@ class AutoNoteApp(tk.Tk):
             if self._autosave_job:
                 self.after_cancel(self._autosave_job)
                 self._autosave_job = None
+            if self._quickstart_poll_job:
+                try:
+                    self.after_cancel(self._quickstart_poll_job)
+                except tk.TclError:
+                    pass
+                self._quickstart_poll_job = None
+            if self._home_refresh_poll_job:
+                try:
+                    self.after_cancel(self._home_refresh_poll_job)
+                except tk.TclError:
+                    pass
+                self._home_refresh_poll_job = None
+            if self._browser_close_event is not None:
+                # Signal the browser-post worker to wind down its open browser.
+                self._browser_close_event.set()
+            if self._browser_post_poll_job:
+                try:
+                    self.after_cancel(self._browser_post_poll_job)
+                except tk.TclError:
+                    pass
+                self._browser_post_poll_job = None
+            if self._scheduled_publish_job:
+                try:
+                    self.after_cancel(self._scheduled_publish_job)
+                except tk.TclError:
+                    pass
+                self._scheduled_publish_job = None
+            with self._quickstart_result_lock:
+                self._quickstart_result = None
+            with self._home_refresh_lock:
+                self._home_refresh_result = None
+            with self._browser_post_lock:
+                self._browser_post_result = None
+            self._browser_post_thread = None
+            self._home_refresh_thread = None
+            self._quickstart_thread = None
+            self._readiness_thread = None
+            self._commercial_readiness_thread = None
+            self._release_check_thread = None
             self.destroy()
+
+    def destroy(self) -> None:
+        try:
+            super().destroy()
+        finally:
+            # Tk keeps every pending after()/after_idle() callback (untracked
+            # lambdas, after(0) hand-backs, ones queued by <Destroy> handlers)
+            # alive past destroy, and they fire later as 'invalid command name
+            # ... ("after" script)'. Cancel what is left even when teardown
+            # raises (e.g. a child still lists a Tcl command that a parent-side
+            # after_cancel already deleted); that TclError still propagates as
+            # in plain Tkinter. Raw Tcl cancel, not after_cancel(): Tkinter's
+            # wrapper would delete a Tcl command teardown has already removed.
+            try:
+                for job in self.tk.splitlist(self.tk.call("after", "info")):
+                    self.tk.call("after", "cancel", job)
+            except tk.TclError:
+                pass  # interpreter already gone: nothing can fire
 
     def open_helper(self) -> None:
         article = self.selected_or_warn(auto_select=True)
@@ -5455,6 +5778,473 @@ class AutoNoteApp(tk.Tk):
         if not answer:
             self.notify("確認項目を見直してください", level="warning")
         return bool(answer)
+
+    def _load_browser_or_warn(self):
+        """Return the optional browser module, or None (with a clear message)
+        when Playwright is not installed. Mirrors the CLI's _load_browser."""
+        try:
+            return _import_browser()
+        except ModuleNotFoundError as exc:
+            if exc.name and exc.name.startswith("playwright"):
+                self.notify("Playwrightが未導入のためブラウザ投稿は使えません", level="error")
+                messagebox.showinfo(
+                    "ブラウザ投稿の準備",
+                    "ブラウザ自動投稿には Playwright が必要です。\n\n"
+                    "コマンドプロンプトで次を実行してください:\n"
+                    "  python -m pip install -e .\n"
+                    "  python -m playwright install chromium\n\n"
+                    "導入せずに投稿する場合は『投稿ヘルパー』をご利用ください。",
+                    parent=self,
+                )
+                return None
+            raise
+
+    def post_to_browser_action(self, *, publish: bool = False) -> None:
+        article = self.selected_or_warn(auto_select=True)
+        if not article:
+            return
+        running = self._browser_post_thread
+        if running is not None and running.is_alive():
+            self.notify("ブラウザ投稿は実行中です。完了まで待ってください。", level="warning")
+            return
+        if not self.confirm_helper_safety(article):
+            return
+        if publish and not messagebox.askyesno(
+            "ブラウザで自動公開",
+            f"「{article.title}」をnoteに自動で公開します。\n\n"
+            "公開後は取り消せません。よろしいですか？\n"
+            "（下書きだけ作る場合は『ブラウザで下書き作成』を使ってください）",
+            parent=self,
+        ):
+            self.notify("自動公開を中止しました", level="info")
+            return
+        browser = self._load_browser_or_warn()
+        if browser is None:
+            return
+        notice = (
+            "ブラウザでnoteに公開します… 完了までお待ちください。"
+            if publish
+            else "ブラウザを起動してnoteへ下書きを作成します… 確認・公開後にブラウザを閉じてください。"
+        )
+        self._start_browser_post([article], publish=publish, batch=False, browser=browser, notice=notice)
+
+    def batch_post_to_browser_action(self) -> None:
+        running = self._browser_post_thread
+        if running is not None and running.is_alive():
+            self.notify("ブラウザ投稿は実行中です。完了まで待ってください。", level="warning")
+            return
+        try:
+            report = build_publish_queue(self.project_dir)
+        except (OSError, ArticleError) as exc:
+            self.notify("投稿キューを作成できませんでした", level="error")
+            messagebox.showerror("一括公開エラー", str(exc), parent=self)
+            return
+        sources = [entry.source for entry in report.entries if entry.readiness == "postable"]
+        articles: list[Article] = []
+        for source in sources:
+            try:
+                articles.append(load_article(source))
+            except ArticleError:
+                continue
+        if not articles:
+            self.notify("公開できる準備OKの記事がありません", level="warning")
+            messagebox.showinfo(
+                "一括公開",
+                "投稿キューに『準備OK（postable）』の記事がありません。\n"
+                "記事を仕上げて準備OKにしてから実行してください。",
+                parent=self,
+            )
+            return
+        if not messagebox.askyesno(
+            "ブラウザで一括公開",
+            f"準備OKの記事 {len(articles)} 件をnoteに順に自動公開します。\n\n"
+            "公開後は取り消せません。1件でも失敗したらそこで停止します。\n"
+            "よろしいですか？",
+            parent=self,
+        ):
+            self.notify("一括公開を中止しました", level="info")
+            return
+        browser = self._load_browser_or_warn()
+        if browser is None:
+            return
+        self._start_browser_post(
+            articles,
+            publish=True,
+            batch=True,
+            browser=browser,
+            notice=f"{len(articles)}件をnoteに順に公開します… 完了までお待ちください。",
+        )
+
+    def dry_run_to_browser_action(self) -> None:
+        article = self.selected_or_warn(auto_select=True)
+        if not article:
+            return
+        running = self._browser_post_thread
+        if running is not None and running.is_alive():
+            self.notify("ブラウザ投稿は実行中です。完了まで待ってください。", level="warning")
+            return
+        browser = self._load_browser_or_warn()
+        if browser is None:
+            return
+        screenshot_dir = self.project_dir / ".auto-note" / "reports"
+        try:
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.notify("スクリーンショット保存先を作成できませんでした", level="error")
+            messagebox.showerror("ドライランエラー", str(exc), parent=self)
+            return
+        self._start_browser_post(
+            [article],
+            publish=False,
+            batch=False,
+            browser=browser,
+            notice="ブラウザでドライランを実行します（公開しません）… 完了後にスクショを開きます。",
+            screenshot_dir=screenshot_dir,
+        )
+
+    def _start_browser_post(
+        self, articles, *, publish, batch, browser, notice, silent_errors=False, screenshot_dir=None
+    ) -> None:
+        self._browser_close_event = threading.Event()
+        self._browser_post_publish = publish
+        self._browser_post_batch = batch
+        self._browser_post_silent = silent_errors
+        self._browser_post_screenshot_dir = screenshot_dir
+        self._browser_post_articles = list(articles)
+        self.notify(notice, level="info")
+        thread = threading.Thread(
+            target=self._run_browser_post_worker,
+            args=(browser, list(articles), publish),
+            daemon=True,
+        )
+        with self._browser_post_lock:
+            self._browser_post_result = None
+            self._browser_post_events = []
+        self._browser_post_thread = thread
+        thread.start()
+        self._schedule_browser_post_poll()
+
+    def _run_browser_post_worker(self, browser, articles, publish: bool) -> None:
+        outcomes: list[tuple[Article, str | None, Exception | None]] = []
+        close_event = self._browser_close_event
+        should_close = close_event.is_set if close_event is not None else None
+        screenshot_dir = self._browser_post_screenshot_dir
+        for article in articles:
+            try:
+                options = browser.BrowserOptions(
+                    profile_dir=Path.home() / ".auto-note" / "browser"
+                )
+                extra = {}
+                screenshot_path = None
+                if screenshot_dir is not None:
+                    screenshot_path = screenshot_dir / f"{article.source.stem}-dryrun.png"
+                    extra["screenshot_path"] = screenshot_path
+                coro = browser.fill_note_post(
+                    article,
+                    publish=publish,
+                    append_tags=self.settings.append_tags_by_default,
+                    options=options,
+                    should_close=should_close,
+                    on_event=self._record_browser_event,
+                    **extra,
+                )
+                result_value = self._run_async_browser_coro(coro)
+                if publish:
+                    # URL auto-capture: record status=published + the URL on disk
+                    # (file I/O only; no Tk access from the worker thread).
+                    mark_article_published(article.source, url=result_value or "")
+                outcomes.append(
+                    (article, screenshot_path if screenshot_dir is not None else result_value, None)
+                )
+            except Exception as exc:  # surfaced to the user on the main thread
+                outcomes.append((article, None, exc))
+                if publish:
+                    break  # stop a batch at the first failure
+            if close_event is not None and close_event.is_set():
+                break
+        with self._browser_post_lock:
+            self._browser_post_result = outcomes
+
+    @staticmethod
+    def _run_async_browser_coro(coro):
+        # We are on a worker thread, not the Tk main thread. Playwright drives a
+        # node subprocess; on Windows that needs the Proactor loop, and relying on
+        # asyncio.run()'s default off the main thread has historically been flaky.
+        # Build an explicit Proactor loop on Windows; elsewhere asyncio.run is fine.
+        import asyncio
+
+        if sys.platform == "win32":
+            loop = asyncio.ProactorEventLoop()
+            try:
+                asyncio.set_event_loop(loop)
+                return loop.run_until_complete(coro)
+            finally:
+                asyncio.set_event_loop(None)
+                loop.close()
+        return asyncio.run(coro)
+
+    def _record_browser_event(self, message: str) -> None:
+        # Called from the worker thread; buffer progress for the main-thread poller.
+        with self._browser_post_lock:
+            self._browser_post_events.append(message)
+
+    def _schedule_browser_post_poll(self) -> None:
+        try:
+            self._browser_post_poll_job = self.after(100, self._poll_browser_post_worker)
+        except (tk.TclError, RuntimeError):
+            self._browser_post_thread = None
+            self._browser_post_poll_job = None
+
+    def _poll_browser_post_worker(self) -> None:
+        self._browser_post_poll_job = None
+        with self._browser_post_lock:
+            events = self._browser_post_events
+            self._browser_post_events = []
+            result = self._browser_post_result
+            if result is not None:
+                self._browser_post_result = None
+        for message in events:
+            self.notify(message, level="info", transient=True)
+        if result is None:
+            running = self._browser_post_thread
+            if running is not None and running.is_alive():
+                self._schedule_browser_post_poll()
+                return
+            self._browser_post_thread = None
+            return
+        self._finish_browser_post(result)
+
+    def _finish_browser_dry_run(self, outcomes) -> None:
+        failed = [o for o in outcomes if o[2] is not None]
+        if failed:
+            self.notify("ドライランに失敗しました", level="error")
+            self._show_browser_post_error(failed[0][2])
+            return
+        shots = [o[1] for o in outcomes if o[1] is not None]
+        if not shots:
+            self.notify(
+                "ドライランは完了しましたが、スクリーンショットは保存されませんでした", level="warning"
+            )
+            return
+        self.notify(
+            f"ドライラン完了: スクリーンショット{len(shots)}件を保存しました", level="success"
+        )
+        try:
+            webbrowser.open(Path(shots[0]).resolve().as_uri())
+        except OSError:
+            pass
+
+    def _finish_browser_post(self, outcomes) -> None:
+        self._browser_post_thread = None
+        if not outcomes:
+            return
+        if self._browser_post_screenshot_dir is not None:
+            self._finish_browser_dry_run(outcomes)
+            return
+        if not self._browser_post_publish:
+            # Single draft mode: the browser was kept open for manual review.
+            _article, _url, error = outcomes[0]
+            if error is not None:
+                self.notify("ブラウザでの下書き作成に失敗しました", level="error")
+                self._show_browser_post_error(error)
+                return
+            self.notify("noteに下書きを作成しました。ブラウザで確認・公開してください。", level="success")
+            return
+        # Publish mode (single or batch). The on-disk write-back already happened
+        # in the worker; here we refresh the UI and summarise.
+        succeeded = [o for o in outcomes if o[2] is None]
+        failed = [o for o in outcomes if o[2] is not None]
+        if succeeded:
+            self.refresh_articles()
+            self.refresh_schedule()
+            self.refresh_home()
+            self.refresh_review_panel()
+        if not failed:
+            if not self._browser_post_batch and len(succeeded) == 1:
+                _article, url, _error = succeeded[0]
+                if url:
+                    self.notify(f"noteに公開し、URLを記録しました: {url}", level="success")
+                else:
+                    self.notify(
+                        "noteに公開しました。URLを取得できなかったので、公開URLは手動で記録してください。",
+                        level="warning",
+                    )
+            else:
+                self.notify(f"{len(succeeded)}件をnoteに公開しました", level="success")
+            return
+        failed_article, _url, error = failed[0]
+        self.notify(
+            f"{len(succeeded)}件公開後に失敗しました" if succeeded else "ブラウザでの公開に失敗しました",
+            level="error",
+        )
+        self._show_browser_post_error(error, failed_article=failed_article, succeeded=len(succeeded))
+
+    def _show_browser_post_error(self, error, *, failed_article=None, succeeded=0) -> None:
+        if type(error).__name__ == "NoteAutomationError":
+            # Login required or note's editor/publish layout changed.
+            hint = (
+                "noteにログインしていない場合は『noteログイン』から先にログインしてください。\n"
+                "画面構成の変更などで失敗する場合は『投稿ヘルパー』をご利用ください。"
+            )
+        else:
+            # Playwright/browser launch or event-loop failure, etc.
+            hint = (
+                "ブラウザの起動に失敗しました。Chromium 未導入の場合は\n"
+                "  python -m playwright install chromium\n"
+                "を実行してください。うまくいかない場合は『投稿ヘルパー』をご利用ください。"
+            )
+        if self._browser_post_silent:
+            # Unattended (scheduled) run: never pop a modal — just notify.
+            self.notify("予約自動公開に失敗しました。noteログインを確認してください。", level="error")
+            return
+        prefix = ""
+        if failed_article is not None and succeeded:
+            prefix = (
+                f"{succeeded}件は公開済みです。\n「{failed_article.title}」で停止しました。\n\n"
+            )
+        messagebox.showerror("ブラウザ投稿エラー", f"{prefix}{error}\n\n{hint}", parent=self)
+
+    def _load_browser_silent(self):
+        """Return the browser module, or None when Playwright is missing. Unlike
+        _load_browser_or_warn this never pops a dialog — for the unattended
+        scheduled-publish timer."""
+        try:
+            return _import_browser()
+        except ModuleNotFoundError as exc:
+            if exc.name and exc.name.startswith("playwright"):
+                return None
+            raise
+
+    def _check_scheduled_publish(self) -> None:
+        try:
+            if getattr(self.settings, "auto_publish_scheduled", False):
+                self._maybe_auto_publish_scheduled()
+        finally:
+            try:
+                self._scheduled_publish_job = self.after(
+                    SCHEDULED_PUBLISH_INTERVAL_MS, self._check_scheduled_publish
+                )
+            except (tk.TclError, RuntimeError):
+                self._scheduled_publish_job = None
+
+    def _safe_article_title(self, source: Path) -> str:
+        try:
+            return load_article(source).title or source.stem
+        except ArticleError:
+            return source.stem
+
+    def cancel_scheduled_auto_publish(self) -> None:
+        if not self._auto_publish_pending:
+            self.notify("猶予中の予約自動公開はありません", level="info")
+            return
+        count = len(self._auto_publish_pending)
+        # Cancelled this session: do not re-enter the grace window for them.
+        self._auto_publish_cancelled.update(self._auto_publish_pending)
+        self._auto_publish_pending.clear()
+        self.notify(f"{count}件の予約自動公開を中止しました", level="success")
+
+    def _maybe_auto_publish_scheduled(self) -> None:
+        running = self._browser_post_thread
+        if running is not None and running.is_alive():
+            return
+        try:
+            due = due_scheduled_articles(self.project_dir, pattern=self.settings.article_glob)
+        except (OSError, ArticleError):
+            return
+        now = datetime.now()
+        grace = timedelta(seconds=self._auto_publish_grace_seconds)
+        due_keys = {str(src.resolve()) for src in due}
+        # Forget pending entries that are no longer due (unscheduled / published).
+        for key in [k for k in self._auto_publish_pending if k not in due_keys]:
+            self._auto_publish_pending.pop(key, None)
+
+        ready: list[Path] = []
+        for source in due:
+            key = str(source.resolve())
+            if key in self._auto_publish_attempted or key in self._auto_publish_cancelled:
+                continue
+            if key not in self._auto_publish_pending:
+                # First sighting: announce a grace window instead of publishing
+                # now, so the user can still cancel.
+                self._auto_publish_pending[key] = now + grace
+                minutes = round(self._auto_publish_grace_seconds / 60)
+                if minutes >= 1:
+                    self.notify(
+                        f"「{self._safe_article_title(source)}」を約{minutes}分後に自動公開します。"
+                        "中止は『予約公開を中止』から。",
+                        level="info",
+                    )
+                continue
+            if self._auto_publish_pending[key] <= now:
+                ready.append(source)
+        if not ready:
+            return
+
+        browser = self._load_browser_silent()
+        if browser is None:
+            if not self._scheduled_publish_warned:
+                self._scheduled_publish_warned = True
+                self.notify(
+                    "予約自動公開はPlaywright未導入のため実行できません。設定で無効化するか導入してください。",
+                    level="warning",
+                )
+            return
+        articles: list[Article] = []
+        for source in ready:
+            key = str(source.resolve())
+            # Attempt each at most once per session so a persistent failure
+            # (e.g. not logged in) does not relaunch the browser every cycle.
+            self._auto_publish_attempted.add(key)
+            self._auto_publish_pending.pop(key, None)
+            try:
+                articles.append(load_article(source))
+            except ArticleError:
+                continue
+        if not articles:
+            return
+        self._start_browser_post(
+            articles,
+            publish=True,
+            batch=True,
+            browser=browser,
+            notice=f"予約時刻の記事 {len(articles)}件を自動公開します…",
+            silent_errors=True,
+        )
+
+    def show_published_history_action(self) -> None:
+        self._set_text(
+            self.diagnostics_text,
+            format_published_history(self.project_dir, pattern=self.settings.article_glob),
+        )
+        self.notebook.select(self.diagnostics_tab)
+        self.notify("公開実績を表示しました", level="info")
+
+    def export_published_history_action(self) -> None:
+        try:
+            path = export_published_history_csv(self.project_dir, pattern=self.settings.article_glob)
+        except OSError as exc:
+            self.notify("公開実績CSVの保存に失敗しました", level="error")
+            messagebox.showerror("エクスポートエラー", str(exc), parent=self)
+            return
+        self.notify(f"公開実績CSVを保存しました: {path.name}", level="success")
+        try:
+            webbrowser.open(path.parent.resolve().as_uri())
+        except OSError:
+            pass
+
+    def duplicate_selected_article_action(self) -> None:
+        article = self.selected_or_warn()
+        if not article:
+            return
+        try:
+            path = duplicate_article(article.source, articles_dir=self.articles_dir)
+        except (OSError, ArticleError) as exc:
+            self.notify("記事の複製に失敗しました", level="error")
+            messagebox.showerror("複製エラー", str(exc), parent=self)
+            return
+        self.refresh_articles()
+        self.select_article_path(path)
+        self.notify(f"記事を複製しました: {path.name}", level="success")
 
     def open_dashboard(self) -> None:
         try:
@@ -5585,6 +6375,7 @@ class AutoNoteApp(tk.Tk):
         self.notify("レビュー一覧を更新しました", level="warning" if has_review_blockers(reviews) else "success")
 
     def run_check_all(self, show_popup: bool = True) -> None:
+        self._check_all_loaded = True
         try:
             reports = inspect_path(
                 self.articles_dir,
@@ -5616,9 +6407,7 @@ class AutoNoteApp(tk.Tk):
         else:
             value = text_bundle(article, append_tags=self.settings.append_tags_by_default)
             label = "全文"
-        self.clipboard_clear()
-        self.clipboard_append(value)
-        self.update()
+        self._copy_to_clipboard(value)
         self.notify(f"{label}をコピーしました", level="success")
 
     def save_status(self) -> None:
@@ -5735,8 +6524,52 @@ class AutoNoteApp(tk.Tk):
         self._set_text(self.schedule_text, text)
 
     def refresh_home(self) -> None:
+        # Coalesce bursts of refresh_home() calls into one idle-time pass. Deferral
+        # is safe: no caller uses the return value or reads home state synchronously
+        # afterwards, and both update_idletasks() (smoke_gui) and the mainloop flush
+        # the idle callback, so tests and real launches are unaffected.
+        if getattr(self, "_home_refresh_pending", False):
+            return
+        self._home_refresh_pending = True
+        self.after_idle(self._do_refresh_home)
+
+    def _do_refresh_home(self) -> None:
+        # Dispatcher: the heavy project computation (run_readiness/run_quickstart/
+        # run_first_run_checklist/article scan) runs on a worker thread so it no
+        # longer freezes the Tk main thread for several seconds. Widget mutation
+        # happens in _apply_home_bundle on the main thread, marshaled by the
+        # poller — mirrors the established quickstart worker+poll pattern.
+        self._home_refresh_pending = False
         if not hasattr(self, "home_text"):
             return
+        running = self._home_refresh_thread
+        if running is not None and running.is_alive():
+            # A refresh is already computing. Remember to run once more after it
+            # applies so the freshest state wins, then let the worker finish.
+            self._home_refresh_rerun = True
+            return
+        self._home_refresh_rerun = False
+        thread = threading.Thread(target=self._run_home_refresh_worker, daemon=True)
+        with self._home_refresh_lock:
+            self._home_refresh_result = None
+        self._home_refresh_thread = thread
+        thread.start()
+        self._schedule_home_refresh_poll()
+
+    def _run_home_refresh_worker(self) -> None:
+        bundle: HomeBundle | None = None
+        error: Exception | None = None
+        try:
+            bundle = self._compute_home_bundle()
+        except Exception as exc:  # surfaced to the user on the main thread
+            error = exc
+        with self._home_refresh_lock:
+            self._home_refresh_result = (bundle, error)
+
+    def _compute_home_bundle(self) -> HomeBundle:
+        # Runs on a worker thread: reads only plain instance attributes
+        # (project_dir/articles_dir/settings) and module-level functions. MUST
+        # NOT touch any Tk widget or StringVar.
         articles = []
         for path in sorted(self.articles_dir.glob(self.settings.article_glob)):
             try:
@@ -5749,6 +6582,68 @@ class AutoNoteApp(tk.Tk):
         readiness = run_readiness(self.project_dir)
         quickstart = run_quickstart(self.project_dir)
         action_plan = build_action_plan(self.project_dir, readiness=readiness, quickstart=quickstart)
+        # Reuse the readiness/quickstart reports already computed above instead of
+        # letting run_first_run_checklist -> run_self_test recompute them again.
+        first_run_report = run_first_run_checklist(
+            self.project_dir, readiness=readiness, quickstart=quickstart
+        )
+        gui_log_status = _home_gui_log_status(gui_error_log_path(self.project_dir))
+        calendar_text = format_calendar(
+            self.articles_dir, pattern=self.settings.article_glob, days=14
+        )
+        return HomeBundle(
+            articles=articles,
+            counts=counts,
+            readiness=readiness,
+            quickstart=quickstart,
+            action_plan=action_plan,
+            first_run_report=first_run_report,
+            gui_log_status=gui_log_status,
+            calendar_text=calendar_text,
+        )
+
+    def _schedule_home_refresh_poll(self) -> None:
+        try:
+            self._home_refresh_poll_job = self.after(50, self._poll_home_refresh_worker)
+        except (tk.TclError, RuntimeError):
+            self._home_refresh_thread = None
+            self._home_refresh_poll_job = None
+
+    def _poll_home_refresh_worker(self) -> None:
+        self._home_refresh_poll_job = None
+        with self._home_refresh_lock:
+            result = self._home_refresh_result
+            if result is not None:
+                self._home_refresh_result = None
+        if result is None:
+            running = self._home_refresh_thread
+            if running is not None and running.is_alive():
+                self._schedule_home_refresh_poll()
+                return
+            self._home_refresh_thread = None
+            return
+        bundle, error = result
+        self._home_refresh_thread = None
+        if error is None and bundle is not None:
+            self._apply_home_bundle(bundle)
+        if self._home_refresh_rerun:
+            self._home_refresh_rerun = False
+            self.refresh_home()
+
+    def _apply_home_bundle(self, bundle: HomeBundle) -> None:
+        # Runs on the Tk main thread: every widget / StringVar mutation lives
+        # here. Helper order is preserved from the old synchronous refresh so
+        # cross-widget reads (e.g. home_sales_status_var) still see values set
+        # earlier in the same apply pass.
+        if not hasattr(self, "home_text"):
+            return
+        articles = bundle.articles
+        counts = bundle.counts
+        readiness = bundle.readiness
+        quickstart = bundle.quickstart
+        action_plan = bundle.action_plan
+        first_run_report = bundle.first_run_report
+        gui_log_status = bundle.gui_log_status
         self.kpi_vars["準備度"].set(f"{readiness.score}%")
         self.kpi_vars["記事"].set(str(len(articles)))
         self.kpi_vars["下書き"].set(str(counts["draft"]))
@@ -5768,13 +6663,12 @@ class AutoNoteApp(tk.Tk):
                 self.home_primary_button_var.set(_home_primary_button_label(self._home_primary_step))
         self._render_home_action_plan(action_plan)
         self._refresh_home_sales_summary()
-        first_run_report = run_first_run_checklist(self.project_dir)
         self._refresh_home_first_run_summary(first_run_report)
         self._refresh_home_progress_lane(readiness, quickstart, action_plan, articles, counts)
-        self._refresh_home_gui_log_status()
-        self._refresh_home_snapshot_strip(readiness, action_plan, first_run_report)
-        self._refresh_home_operation_panel(readiness, action_plan)
-        self._refresh_home_reports()
+        self._refresh_home_gui_log_status(gui_log_status=gui_log_status)
+        self._refresh_home_snapshot_strip(readiness, action_plan, first_run_report, gui_log_status=gui_log_status)
+        self._refresh_home_operation_panel(readiness, action_plan, gui_log_status=gui_log_status)
+        self._refresh_home_reports(cached_lists=getattr(self, "_home_cached_lists", None))
 
         lines = [
             "次にやること",
@@ -5792,7 +6686,7 @@ class AutoNoteApp(tk.Tk):
             "3. 投稿ヘルパーでnoteへ貼り付ける",
             "4. 公開後URLを保存する",
             "",
-            format_calendar(self.articles_dir, pattern=self.settings.article_glob, days=14),
+            bundle.calendar_text,
         ]
         self._set_text(self.home_text, "\n".join(lines))
 
@@ -5873,7 +6767,7 @@ class AutoNoteApp(tk.Tk):
         if rail is not None:
             rail.configure(bg=_home_state_accent_color(state))
 
-    def _refresh_home_snapshot_strip(self, readiness, action_plan, first_run_report: FirstRunReport) -> None:
+    def _refresh_home_snapshot_strip(self, readiness, action_plan, first_run_report: FirstRunReport, *, gui_log_status=None) -> None:
         if not hasattr(self, "home_snapshot_vars"):
             return
         next_step = action_plan.steps[0] if action_plan.steps else None
@@ -5889,9 +6783,10 @@ class AutoNoteApp(tk.Tk):
             buyer_send_summary=self.home_buyer_send_var.get() if hasattr(self, "home_buyer_send_var") else "",
         )
         next_state = _home_snapshot_next_state(getattr(next_step, "severity", "") if next_step else "")
+        _gui_log_state, _ = gui_log_status if gui_log_status is not None else _home_gui_log_status(gui_error_log_path(self.project_dir))
         startup_state = _home_snapshot_worst_state(
             _home_progress_state_from_status(first_run_report.status),
-            _home_gui_log_status(gui_error_log_path(self.project_dir))[0],
+            _gui_log_state,
         )
         sales_state = "ok" if "READY TO VERIFY" in values["sales"] else "warn"
         if "ZIP検証NG" in values["sales"] or "NG" in values["sales"]:
@@ -5917,7 +6812,7 @@ class AutoNoteApp(tk.Tk):
         if rail is not None:
             rail.configure(bg=_home_state_accent_color(state))
 
-    def _refresh_home_operation_panel(self, readiness, action_plan) -> None:
+    def _refresh_home_operation_panel(self, readiness, action_plan, *, gui_log_status=None) -> None:
         if not hasattr(self, "home_operation_vars"):
             return
         next_step = action_plan.steps[0] if action_plan.steps else None
@@ -5927,7 +6822,7 @@ class AutoNoteApp(tk.Tk):
             self.home_buyer_send_var.get() if hasattr(self, "home_buyer_send_var") else "",
             self.home_buyer_send_next_var.get() if hasattr(self, "home_buyer_send_next_var") else "",
         )
-        gui_state, gui_text = _home_gui_log_status(gui_error_log_path(self.project_dir))
+        gui_state, gui_text = gui_log_status if gui_log_status is not None else _home_gui_log_status(gui_error_log_path(self.project_dir))
         safety_state, safety_title, safety_detail = _home_operation_safety(gui_state, gui_text)
         mode_state = _home_snapshot_worst_state(
             priority_state,
@@ -6004,9 +6899,7 @@ class AutoNoteApp(tk.Tk):
     def copy_home_operation_summary_action(self) -> None:
         summary_text = self._home_operation_summary_text()
         try:
-            self.clipboard_clear()
-            self.clipboard_append(summary_text)
-            self.update_idletasks()
+            self._copy_to_clipboard(summary_text)
         except tk.TclError as exc:
             self.notify("運用要約をコピーできませんでした", level="error")
             messagebox.showerror("運用要約コピー", str(exc))
@@ -6014,6 +6907,31 @@ class AutoNoteApp(tk.Tk):
         self._set_text(self.diagnostics_text, summary_text)
         self.notebook.select(self.diagnostics_tab)
         self.notify("今日のオペレーション要約をコピーしました", level="success")
+
+    def save_home_operation_summary_action(self) -> None:
+        summary_text = self._home_operation_summary_text()
+        report_path = _home_operation_report_path(self.project_dir)
+        report_text = "\n".join(
+            [
+                "Home operation summary / 今日のオペレーション保存",
+                "",
+                f"generated: {datetime.now():%Y-%m-%d %H:%M:%S}",
+                f"project: {self.project_dir}",
+                "",
+                summary_text.rstrip(),
+                "",
+            ]
+        )
+        try:
+            write_text_atomic(report_path, report_text)
+        except OSError as exc:
+            self.notify("運用要約を保存できませんでした", level="error")
+            messagebox.showerror("運用要約保存", str(exc))
+            return
+        self._set_text(self.diagnostics_text, report_text + f"saved: {report_path}\n")
+        self.notebook.select(self.diagnostics_tab)
+        self._refresh_home_reports()
+        self.notify(f"今日のオペレーション要約を保存しました: {report_path.name}", level="success")
 
     def open_home_progress_stage(self, key: str) -> None:
         actions = {
@@ -6048,14 +6966,14 @@ class AutoNoteApp(tk.Tk):
         self.notebook.select(tab)
         self.notify(message, level="info")
 
-    def _refresh_home_reports(self) -> None:
+    def _refresh_home_reports(self, *, cached_lists=None) -> None:
         if not hasattr(self, "home_reports_tree"):
             return
         self._home_report_paths = {}
         for child in self.home_reports_tree.get_children():
             self.home_reports_tree.delete(child)
 
-        items = self._latest_home_report_items()
+        items = self._latest_home_report_items(cached_lists=cached_lists)
         if not items:
             self.home_reports_var.set(
                 "まだ保存レポートがありません。診断レポート、問い合わせ一式、復旧セット、販売前一括チェックを実行するとここに並びます。"
@@ -6097,28 +7015,30 @@ class AutoNoteApp(tk.Tk):
         status = _home_report_status(label, path)
         self.home_reports_var.set(_home_report_summary("選択", label, path, status))
 
-    def _refresh_home_gui_log_status(self) -> None:
+    def _refresh_home_gui_log_status(self, *, gui_log_status=None) -> None:
         if not hasattr(self, "home_gui_log_var"):
             return
-        state, text = _home_gui_log_status(gui_error_log_path(self.project_dir))
+        state, text = gui_log_status if gui_log_status is not None else _home_gui_log_status(gui_error_log_path(self.project_dir))
         pill_text, bg, fg = _home_sales_indicator_style(state)
         self.home_gui_log_status_pill.configure(text=pill_text, bg=bg, fg=fg)
         self.home_gui_log_var.set(text)
 
-    def _latest_home_report_items(self) -> list[tuple[str, Path]]:
+    def _latest_home_report_items(self, *, cached_lists=None) -> list[tuple[str, Path]]:
+        c = cached_lists or {}
         groups = [
             ("問い合わせZIP", list_support_bundles(self.project_dir)),
             ("復旧レポート", list_recovery_kit_reports(self.project_dir)),
             ("診断ZIP", list_diagnostic_reports(self.project_dir)),
-            ("配布ZIP", list_releases(self.project_dir)),
-            ("掲載画像", list_sales_screenshot_packs(self.project_dir)),
-            ("掲載キット", list_sales_listing_packages(self.project_dir)),
-            ("購入者ZIP", list_buyer_delivery_packages(self.project_dir)),
-            ("購入者送付文", list_buyer_delivery_messages(self.project_dir)),
-            ("送付記録", list_seller_delivery_receipts(self.project_dir)),
+            ("配布ZIP", c.get("releases") if c.get("releases") is not None else list_releases(self.project_dir)),
+            ("掲載画像", c.get("screenshot_packs") if c.get("screenshot_packs") is not None else list_sales_screenshot_packs(self.project_dir)),
+            ("掲載キット", c.get("listing_packages") if c.get("listing_packages") is not None else list_sales_listing_packages(self.project_dir)),
+            ("購入者ZIP", c.get("buyer_packages") if c.get("buyer_packages") is not None else list_buyer_delivery_packages(self.project_dir)),
+            ("購入者送付文", c.get("buyer_messages") if c.get("buyer_messages") is not None else list_buyer_delivery_messages(self.project_dir)),
+            ("送付記録", c.get("seller_receipts") if c.get("seller_receipts") is not None else list_seller_delivery_receipts(self.project_dir)),
             ("販売直前", list_sales_launch_checklists(self.project_dir)),
             ("販売確認", list_sales_launch_confirmations(self.project_dir)),
-            ("一括チェック", _list_release_check_reports(self.project_dir)),
+            ("一括チェック", c.get("release_checks") if c.get("release_checks") is not None else _list_release_check_reports(self.project_dir)),
+            ("運用要約", _list_home_operation_reports(self.project_dir)),
             ("投稿キュー", list_publish_queue_reports(self.project_dir)),
             ("E2E確認", list_workflow_smoke_reports(self.project_dir)),
             ("運用サマリー", list_overview_reports(self.project_dir)),
@@ -6183,9 +7103,7 @@ class AutoNoteApp(tk.Tk):
             self._refresh_home_reports()
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(str(path.resolve()))
-            self.update_idletasks()
+            self._copy_to_clipboard(str(path.resolve()))
         except tk.TclError as exc:
             self.notify("直近レポートのパスをコピーできませんでした", level="error")
             messagebox.showerror("直近レポート", str(exc))
@@ -6305,6 +7223,9 @@ class AutoNoteApp(tk.Tk):
             materials=materials,
             screenshot_packs=screenshot_packs,
             listing_packages=listing_packages,
+            privacy_cleanup_needed=(
+                getattr(self._home_primary_step, "title", "") == "危険生成物を確認する"
+            ),
         )
         buyer_package_text = "NG" if buyer_package_errors else ("あり" if buyer_packages else "なし")
         freshness_text = _home_sales_freshness_text(
@@ -6320,9 +7241,16 @@ class AutoNoteApp(tk.Tk):
             handoffs,
         )
         screenshot_text = _home_sales_screenshot_text(screenshot_packs)
+        rc_target_text = _home_sales_rc_target_text(
+            status,
+            seller_remaining=seller_remaining,
+            artifact_remaining=artifact_remaining,
+            artifact_ng_count=artifact_ng_count,
+            artifact_stale_count=artifact_stale_count,
+        )
         self.home_sales_status_var.set(f"販売準備: {status} / 軽量 {score}/100")
         self.home_sales_detail_var.set(
-            f"販売者情報 {complete}/{total} / 販売者残件 {seller_remaining} / "
+            f"{rc_target_text} / 販売者情報 {complete}/{total} / 販売者残件 {seller_remaining} / "
             f"生成物不足 {artifact_remaining} / 生成物NG {artifact_ng_count} / "
             f"生成物更新 {freshness_text} / "
             f"{artifact_text} / 掲載画像 {screenshot_text} / "
@@ -6446,6 +7374,18 @@ class AutoNoteApp(tk.Tk):
             buyer_message_matches_package=buyer_message_matches_package,
             buyer_receipt_matches_delivery=buyer_receipt_matches_delivery,
         )
+        # Cache the lists already computed above so _refresh_home_reports can pass
+        # them into _latest_home_report_items, avoiding duplicate filesystem scans.
+        # Cleared/reset each call — no cross-refresh staleness.
+        self._home_cached_lists = {
+            "releases": releases,
+            "screenshot_packs": screenshot_packs,
+            "listing_packages": listing_packages,
+            "buyer_packages": buyer_packages,
+            "buyer_messages": buyer_messages,
+            "seller_receipts": seller_receipts,
+            "release_checks": release_checks,
+        }
         if self._home_sales_next_step is None:
             self.home_sales_next_var.set("次: 販売ナビで詳細検証します。")
             return
@@ -6740,14 +7680,24 @@ class AutoNoteApp(tk.Tk):
         materials: list[Path],
         screenshot_packs: list[Path],
         listing_packages: list[Path],
+        privacy_cleanup_needed: bool = False,
     ) -> SalesPlanStep:
+        if privacy_cleanup_needed:
+            return SalesPlanStep(
+                title="危険生成物を確認する",
+                status="fail",
+                detail="privacy audit NG artifact remains",
+                action="プライバシー監査NGの生成物を削除前に確認し、販売RCを再判定します。",
+                gui="診断 > 危険生成物確認",
+                category="tool",
+            )
         if missing or warnings:
             detail = missing[0] if missing else warnings[0]
             return SalesPlanStep(
                 title="販売者情報を整える",
                 status="warning",
                 detail=detail,
-                action="未入力または公開URLの確認が必要な販売者情報を整えます。",
+                action="販売者設定をまとめて保存できます。未入力の欄に進み、販売ナビで統合CLIも確認できます。",
                 gui="設定 > 次の不足へ",
                 category="seller",
             )
@@ -6909,7 +7859,9 @@ class AutoNoteApp(tk.Tk):
             self.run_sales_plan_to_tab()
             return
         title = step.title
-        if step.category == "seller":
+        if title == "危険生成物を確認する":
+            self.preview_privacy_failed_cleanup_action()
+        elif step.category == "seller":
             self.focus_next_commercial_missing_field()
         elif "配布ZIP" in title or "インストール" in title:
             self.run_preflight_create_release_to_tab()
@@ -7192,6 +8144,8 @@ class AutoNoteApp(tk.Tk):
                 default_status=default_status_var.get(),
                 append_tags_by_default=append_tags_var.get(),
                 open_note_with_helper=open_note_var.get(),
+                auto_publish_scheduled=self.settings.auto_publish_scheduled,
+                auto_publish_grace_minutes=self.settings.auto_publish_grace_minutes,
                 article_glob=self.settings.article_glob,
                 onboarding_seen=self.settings.onboarding_seen,
                 support_contact=support_contact_var.get().strip(),
@@ -7281,10 +8235,14 @@ class AutoNoteApp(tk.Tk):
         listbox.pack(fill=tk.BOTH, expand=True)
 
         visible: list[tuple[str, str, object]] = []
+        _last_query: list[str | None] = [None]  # sentinel: first refresh always populates
 
         def refresh() -> None:
-            visible.clear()
             query = query_var.get().strip().lower()
+            if query == _last_query[0]:
+                return
+            _last_query[0] = query
+            visible.clear()
             listbox.delete(0, tk.END)
             for label, hint, action in actions:
                 if not _command_palette_matches(label, hint, query):
@@ -7403,10 +8361,18 @@ class AutoNoteApp(tk.Tk):
             ("作業進行: サポート", "ホームのサポート工程を開く", lambda: self.open_home_progress_stage("support")),
             ("ログイン安全ガイド", "安全ではない可能性がある表示時の既定ブラウザ投稿手順", self.show_note_login_safety_action),
             ("noteログイン", "普段の既定ブラウザでnoteログインを開く", self.open_note_login_action),
+            ("記事を複製", "選択記事を下書きとして複製する", self.duplicate_selected_article_action),
             ("投稿ヘルパー", "選択記事の投稿ヘルパーを開く", self.open_helper),
+            ("ブラウザで下書き作成", "選択記事をnoteのエディタへ自動入力してブラウザを開く", self.post_to_browser_action),
+            ("ブラウザで公開", "選択記事をnoteへ自動入力して公開し、公開URLを記事に記録する", lambda: self.post_to_browser_action(publish=True)),
+            ("ブラウザで一括公開", "準備OKの記事をnoteへ順に自動公開し、公開URLを記録する", self.batch_post_to_browser_action),
+            ("ブラウザでドライラン", "選択記事をnoteへ入力した画面のスクショだけ撮る（公開しない）", self.dry_run_to_browser_action),
             ("投稿準備", "選択記事の投稿前チェックを表示", self.publish_ready_selected_to_tab),
             ("改善プラン", "選択記事の修正順と仕上げ項目を表示", self.improvement_plan_selected_to_tab),
             ("投稿キュー", "全記事を投稿できる順に並べて表示", self.publish_queue_to_tab),
+            ("公開実績", "公開済み記事の一覧（公開日・URL・件数）を表示", self.show_published_history_action),
+            ("公開実績CSV", "公開済み記事の一覧をCSV（Excel対応）で書き出す", self.export_published_history_action),
+            ("予約公開を中止", "猶予中の予約自動公開をすべて中止する", self.cancel_scheduled_auto_publish),
             ("運用サマリー", "今日見るべき投稿、予定、古い下書きを表示", self.run_overview_to_tab),
             ("予定ICS出力", "公開予定をGoogle/Outlook向け.icsに保存", self.export_calendar_action),
             ("本文コピー", "選択記事の本文をコピー", lambda: self.copy_selected("body")),
@@ -7462,6 +8428,7 @@ class AutoNoteApp(tk.Tk):
                 self.run_release_check_full_action,
             ),
             ("運用要約コピー", "ホームの最優先、販売/送付、復旧/安全を短くコピー", self.copy_home_operation_summary_action),
+            ("運用要約保存", "ホームの最優先、販売/送付、復旧/安全を証跡として保存", self.save_home_operation_summary_action),
             ("アクションプラン", "いま優先すべき操作を表示", self.run_action_plan_to_tab),
             ("セルフテスト", "インストール後の基本動作を確認", self.run_self_test_to_tab),
             ("セルフテスト保存", "セルフテスト結果をテキスト保存", self.create_self_test_report_action),
@@ -7474,8 +8441,8 @@ class AutoNoteApp(tk.Tk):
             ("最新復旧レポート", "保存済みの最新復旧レポートを表示", self.show_latest_recovery_kit_report_action),
             ("復旧レポートコピー", "最新復旧レポートをクリップボードへコピー", self.copy_latest_recovery_kit_report_action),
             ("復旧レポート場所", "復旧レポート保存フォルダを開く", self.open_recovery_kit_reports_folder_action),
-            ("自動修復", "基本フォルダ/設定を安全に再作成し、整理候補を確認", self.run_repair_to_tab),
-            ("トラブル診断", "起動、ログイン、プライバシー、配布ZIPの詰まりどころを確認", self.run_troubleshoot_to_tab),
+            ("自動修復", "基本フォルダ/設定と壊れたインストール記録を安全に修復し、整理候補を確認", self.run_repair_to_tab),
+            ("トラブル診断", "起動、インストール記録、ログイン、プライバシー、配布ZIPの詰まりどころを確認", self.run_troubleshoot_to_tab),
             ("出荷前チェック", "販売/配布前の総合チェックを表示", self.run_preflight_to_tab),
             ("出荷ZIP作成", "総合チェック後に配布ZIPを作成/検証", self.run_preflight_create_release_to_tab),
             ("RC引き渡し", "販売候補版の固定点、実機確認、停止条件を開く", self.open_rc_handoff),
@@ -7529,6 +8496,14 @@ class AutoNoteApp(tk.Tk):
             self.append_tags_var.set(self.settings.append_tags_by_default)
         if hasattr(self, "open_note_var"):
             self.open_note_var.set(self.settings.open_note_with_helper)
+        if hasattr(self, "auto_publish_scheduled_var"):
+            self.auto_publish_scheduled_var.set(
+                getattr(self.settings, "auto_publish_scheduled", False)
+            )
+        if hasattr(self, "auto_publish_grace_var"):
+            self.auto_publish_grace_var.set(
+                str(getattr(self.settings, "auto_publish_grace_minutes", 5))
+            )
         if hasattr(self, "article_glob_var"):
             self.article_glob_var.set(self.settings.article_glob)
         if hasattr(self, "ui_density_var"):
@@ -7707,9 +8682,7 @@ class AutoNoteApp(tk.Tk):
             self.focus_support_contact_field()
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(contact)
-            self.update_idletasks()
+            self._copy_to_clipboard(contact)
         except tk.TclError as exc:
             self.notify("サポート連絡先をコピーできませんでした", level="error")
             messagebox.showerror("連絡先コピー", str(exc))
@@ -7776,6 +8749,8 @@ class AutoNoteApp(tk.Tk):
             default_status=self.default_status_var.get(),
             append_tags_by_default=self.append_tags_var.get(),
             open_note_with_helper=self.open_note_var.get(),
+            auto_publish_scheduled=self.auto_publish_scheduled_var.get(),
+            auto_publish_grace_minutes=_bounded_int_var(self.auto_publish_grace_var, 5, 0, 120),
             article_glob=self.article_glob_var.get().strip() or "*.md",
             ui_density=_ui_density_value(self.ui_density_var.get()),
             support_contact=self.support_contact_var.get().strip(),
@@ -7803,6 +8778,8 @@ class AutoNoteApp(tk.Tk):
             default_status=self.default_status_var.get(),
             append_tags_by_default=self.append_tags_var.get(),
             open_note_with_helper=self.open_note_var.get(),
+            auto_publish_scheduled=self.auto_publish_scheduled_var.get(),
+            auto_publish_grace_minutes=_bounded_int_var(self.auto_publish_grace_var, 5, 0, 120),
             article_glob=self.article_glob_var.get().strip() or "*.md",
             onboarding_seen=self.settings.onboarding_seen,
             support_contact=self.support_contact_var.get().strip(),
@@ -7823,6 +8800,7 @@ class AutoNoteApp(tk.Tk):
         self.display_safe_mode_warnings = []
         save_settings(self.project_dir, settings)
         self.settings = settings
+        self._auto_publish_grace_seconds = max(0, settings.auto_publish_grace_minutes) * 60
         self._configure_style()
         self._sync_header_display_state()
         self._refresh_manual_readability_widgets()
@@ -7859,6 +8837,7 @@ class AutoNoteApp(tk.Tk):
     def run_diagnostics_to_tab(self) -> None:
         if not hasattr(self, "diagnostics_text"):
             return
+        self._diagnostics_loaded = True
         items = run_diagnostics(self.project_dir)
         backups = list_backups(self.project_dir)
         diagnostic_reports = list_diagnostic_reports(self.project_dir)
@@ -7938,9 +8917,7 @@ class AutoNoteApp(tk.Tk):
         self._set_text(self.diagnostics_text, text)
         self.notebook.select(self.diagnostics_tab)
         try:
-            self.clipboard_clear()
-            self.clipboard_append(text)
-            self.update_idletasks()
+            self._copy_to_clipboard(text)
         except tk.TclError as exc:
             self.notify("表示診断をコピーできませんでした", level="error")
             messagebox.showerror("表示診断コピー", str(exc))
@@ -8255,8 +9232,65 @@ class AutoNoteApp(tk.Tk):
         self.notify("プライバシー監査を実行しました", level=level)
 
     def run_quickstart_to_tab(self) -> None:
-        report = run_quickstart(self.project_dir)
-        self._set_text(self.diagnostics_text, format_quickstart_report(report))
+        running = self._quickstart_thread
+        if running is not None and running.is_alive():
+            self.notify("クイック確認は実行中です。完了まで待ってください。", level="warning")
+            return
+        self._set_text(self.diagnostics_text, "クイック確認中…\n完了後にこの画面を更新します。")
+        self.notebook.select(self.diagnostics_tab)
+        self.notify("クイック確認中…", level="info")
+        thread = threading.Thread(
+            target=self._run_quickstart_worker,
+            daemon=True,
+        )
+        with self._quickstart_result_lock:
+            self._quickstart_result = None
+        self._quickstart_thread = thread
+        thread.start()
+        self._schedule_quickstart_poll()
+
+    def _run_quickstart_worker(self) -> None:
+        report = None
+        text = ""
+        error: Exception | None = None
+        try:
+            report = run_quickstart(self.project_dir)
+            text = format_quickstart_report(report)
+        except Exception as exc:  # surfaced to the user on the main thread
+            error = exc
+        with self._quickstart_result_lock:
+            self._quickstart_result = (report, text, error)
+
+    def _schedule_quickstart_poll(self) -> None:
+        try:
+            self._quickstart_poll_job = self.after(50, self._poll_quickstart_worker)
+        except (tk.TclError, RuntimeError):
+            self._quickstart_thread = None
+            self._quickstart_poll_job = None
+
+    def _poll_quickstart_worker(self) -> None:
+        self._quickstart_poll_job = None
+        with self._quickstart_result_lock:
+            result = self._quickstart_result
+            if result is not None:
+                self._quickstart_result = None
+        if result is None:
+            running = self._quickstart_thread
+            if running is not None and running.is_alive():
+                self._schedule_quickstart_poll()
+                return
+            self._quickstart_thread = None
+            return
+        report, text, error = result
+        self._finish_quickstart(report, text, error)
+
+    def _finish_quickstart(self, report, text: str, error: Exception | None) -> None:
+        self._quickstart_thread = None
+        if error is not None or report is None:
+            self.notify("クイック確認に失敗しました", level="error")
+            messagebox.showerror("クイック確認エラー", str(error))
+            return
+        self._set_text(self.diagnostics_text, text)
         self.notebook.select(self.diagnostics_tab)
         self.notify("クイック確認を実行しました", level=self._quickstart_notify_level(report))
 
@@ -8397,6 +9431,11 @@ class AutoNoteApp(tk.Tk):
         try:
             result = apply_commercial_setup_template(self.project_dir, latest)
         except (ArticleError, OSError) as exc:
+            self._set_text(
+                self.diagnostics_text,
+                format_commercial_setup_apply_error(latest, exc, self.project_dir),
+            )
+            self.notebook.select(self.diagnostics_tab)
             self.notify("販売者テンプレートの適用に失敗しました", level="error")
             messagebox.showerror("テンプレ適用エラー", str(exc))
             return
@@ -8597,25 +9636,70 @@ class AutoNoteApp(tk.Tk):
             self.notify(f"{label}が完了しました", level=level)
 
     def run_commercial_readiness_to_tab(self) -> None:
-        report = run_commercial_readiness(self.project_dir)
-        self._set_text(self.diagnostics_text, format_commercial_readiness_report(report))
-        self.notebook.select(self.diagnostics_tab)
-        self.notify("販売準備を確認しました", level=self._commercial_readiness_notify_level(report))
+        self._start_commercial_readiness(save=False)
 
     def create_commercial_readiness_report_action(self) -> None:
+        self._start_commercial_readiness(save=True)
+
+    def _start_commercial_readiness(self, *, save: bool) -> None:
+        # run_commercial_readiness runs a privacy audit + release verify + acceptance
+        # check (no Tk access), so compute it on a worker thread and marshal the UI
+        # update back via after(0) to keep the window responsive. Mirrors the
+        # release-check pattern.
+        running = self._commercial_readiness_thread
+        if running is not None and running.is_alive():
+            self.notify("販売準備の確認は実行中です。完了まで待ってください。", level="warning")
+            return
+        self._set_text(self.diagnostics_text, "販売準備を確認中です。完了後にこの画面を更新します。")
+        self.notebook.select(self.diagnostics_tab)
+        self.notify("販売準備を確認中…", level="info")
+        thread = threading.Thread(
+            target=self._run_commercial_readiness_worker,
+            args=(save,),
+            daemon=True,
+        )
+        self._commercial_readiness_thread = thread
+        thread.start()
+
+    def _run_commercial_readiness_worker(self, save: bool) -> None:
+        report = None
+        path = None
+        error: Exception | None = None
         try:
             report = run_commercial_readiness(self.project_dir)
-            path = write_commercial_readiness_report(self.project_dir, report=report)
-        except OSError as exc:
-            self.notify("販売準備レポート保存に失敗しました", level="error")
-            messagebox.showerror("販売準備保存エラー", str(exc))
+            if save:
+                path = write_commercial_readiness_report(self.project_dir, report=report)
+        except Exception as exc:  # surfaced to the user on the main thread
+            error = exc
+        try:
+            self.after(0, lambda: self._finish_commercial_readiness(report, path, save, error))
+        except tk.TclError:
+            self._commercial_readiness_thread = None
+
+    def _finish_commercial_readiness(self, report, path, save: bool, error: Exception | None) -> None:
+        self._commercial_readiness_thread = None
+        if error is not None or report is None:
+            if save:
+                self.notify("販売準備レポート保存に失敗しました", level="error")
+                messagebox.showerror("販売準備保存エラー", str(error))
+            else:
+                self.notify("販売準備の確認に失敗しました", level="error")
+                messagebox.showerror("販売準備エラー", str(error))
             return
-        self._set_text(
-            self.diagnostics_text,
-            format_commercial_readiness_report(report) + f"\n\nsaved: {path}",
-        )
-        self.notebook.select(self.diagnostics_tab)
-        self.notify(f"販売準備レポートを保存しました: {path.name}", level=self._commercial_readiness_notify_level(report))
+        if save and path is not None:
+            self._set_text(
+                self.diagnostics_text,
+                format_commercial_readiness_report(report) + f"\n\nsaved: {path}",
+            )
+            self.notebook.select(self.diagnostics_tab)
+            self.notify(
+                f"販売準備レポートを保存しました: {path.name}",
+                level=self._commercial_readiness_notify_level(report),
+            )
+        else:
+            self._set_text(self.diagnostics_text, format_commercial_readiness_report(report))
+            self.notebook.select(self.diagnostics_tab)
+            self.notify("販売準備を確認しました", level=self._commercial_readiness_notify_level(report))
 
     def create_commercial_policy_review_action(self) -> None:
         try:
@@ -8687,18 +9771,39 @@ class AutoNoteApp(tk.Tk):
                 "販売直前チェックにNGがあります。先にNGを解消してから、実画面確認後に記録してください。",
             )
             return
+        expected_values = ""
+        buyer_package = report.sales_review.buyer_delivery_package_path
+        if buyer_package is not None:
+            try:
+                buyer_sha = hashlib.sha256(buyer_package.read_bytes()).hexdigest()
+            except OSError:
+                buyer_sha = ""
+            if buyer_sha:
+                expected_values = (
+                    f"\n\n最新の購入者ZIP名: {buyer_package.name}"
+                    f"\nSHA-256: {buyer_sha}"
+                )
         note = simpledialog.askstring(
             "販売確認記録",
-            "販売ページのプレビュー/テスト購入相当で確認したメモを入力してください。空欄でも保存できます。",
+            "販売ページのプレビュー/テスト購入相当で確認したメモを1行以上入力してください。"
+            "最新の購入者ZIP名とSHA-256をそのまま含めてください。"
+            f"{expected_values}",
             parent=self,
         )
         if note is None:
             self.notify("販売確認記録をキャンセルしました", level="info")
             return
+        if not note.strip():
+            self.notify("販売確認記録には確認メモが必要です", level="warning")
+            messagebox.showwarning(
+                "販売確認記録",
+                "販売確認記録には、確認した画面、最新の購入者ZIP名、完全なSHA-256、プレビュー/テスト購入結果のメモが必要です。",
+            )
+            return
         try:
             path = write_sales_launch_confirmation(self.project_dir, report=report, note=note)
             text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.notify("販売確認記録の保存に失敗しました", level="error")
             messagebox.showerror("販売確認記録エラー", str(exc))
             return
@@ -8718,9 +9823,7 @@ class AutoNoteApp(tk.Tk):
             self.notify("販売確認記録がありません", level="warning")
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(confirmation_text.rstrip() + "\n")
-            self.update_idletasks()
+            self._copy_to_clipboard(confirmation_text.rstrip() + "\n")
         except tk.TclError as exc:
             self.notify("クリップボードへコピーできませんでした", level="error")
             messagebox.showerror("販売確認コピーエラー", str(exc))
@@ -9036,12 +10139,13 @@ class AutoNoteApp(tk.Tk):
         try:
             self.after(0, lambda: self._finish_release_check_full(report_path, safe_text, status))
         except tk.TclError:
-            pass
+            self._release_check_thread = None
 
     def _finish_release_check_full(self, report_path: Path, text: str, status: str) -> None:
         self._release_check_thread = None
         self._set_text(self.diagnostics_text, text + f"\nsaved: {report_path}\n")
-        self.notebook.select(self.diagnostics_tab)
+        if str(self.notebook.select()) == str(self.diagnostics_tab):
+            self.notebook.select(self.diagnostics_tab)
         self._refresh_home_reports()
         self._refresh_home_sales_summary()
         if status == "OK":
@@ -9080,8 +10184,41 @@ class AutoNoteApp(tk.Tk):
         return "success"
 
     def run_readiness_to_tab(self) -> None:
-        report = run_readiness(self.project_dir)
-        self._set_text(self.diagnostics_text, format_readiness_report(report))
+        running = self._readiness_thread
+        if running is not None and running.is_alive():
+            self.notify("準備度の確認は実行中です。完了まで待ってください。", level="warning")
+            return
+        self._set_text(self.diagnostics_text, "準備度を確認中…\n完了後にこの画面を更新します。")
+        self.notebook.select(self.diagnostics_tab)
+        self.notify("準備度を確認中…", level="info")
+        thread = threading.Thread(
+            target=self._run_readiness_worker,
+            daemon=True,
+        )
+        self._readiness_thread = thread
+        thread.start()
+
+    def _run_readiness_worker(self) -> None:
+        report = None
+        text = ""
+        error: Exception | None = None
+        try:
+            report = run_readiness(self.project_dir)
+            text = format_readiness_report(report)
+        except Exception as exc:  # surfaced to the user on the main thread
+            error = exc
+        try:
+            self.after(0, lambda: self._finish_readiness(report, text, error))
+        except tk.TclError:
+            self._readiness_thread = None
+
+    def _finish_readiness(self, report, text: str, error: Exception | None) -> None:
+        self._readiness_thread = None
+        if error is not None or report is None:
+            self.notify("準備度の確認に失敗しました", level="error")
+            messagebox.showerror("準備度エラー", str(error))
+            return
+        self._set_text(self.diagnostics_text, text)
         self.notebook.select(self.diagnostics_tab)
         self.notify("準備度を確認しました", level="success" if report.ok else "warning")
 
@@ -9131,7 +10268,8 @@ class AutoNoteApp(tk.Tk):
     def run_repair_to_tab(self) -> None:
         if not messagebox.askyesno(
             "自動修復",
-            "基本フォルダ、設定、アイデア保存を安全に再作成します。\n\n"
+            "基本フォルダ、設定、アイデア保存を安全に再作成します。\n"
+            "壊れた install-info.json は install-info.invalid-*.json として退避します。\n\n"
             "記事は変更しません。古い生成物やプライバシー監査NG生成物の削除は、この操作では行いません。",
         ):
             report = run_repair(self.project_dir)
@@ -9204,7 +10342,7 @@ class AutoNoteApp(tk.Tk):
             self.notify("このバックアップは復元できません", level="error")
             messagebox.showerror(
                 "バックアップ復元エラー",
-                "このZIPは復元できません。診断タブのバックアップ確認結果を見てください。",
+                _backup_restore_blocked_message(inspection),
             )
             return
         if not messagebox.askyesno(
@@ -9222,7 +10360,11 @@ class AutoNoteApp(tk.Tk):
             self.run_diagnostics_to_tab()
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
             self.notify("バックアップ復元に失敗しました", level="error")
-            messagebox.showerror("バックアップ復元エラー", str(exc))
+            detail = str(exc)
+            safety_backup = getattr(exc, "safety_backup", None)
+            if safety_backup:
+                detail += f"\n安全バックアップ: {safety_backup}"
+            messagebox.showerror("バックアップ復元エラー", detail)
             return
         detail = f"{len(result.restored_files)}件を復元しました。"
         if result.safety_backup:
@@ -9285,9 +10427,7 @@ class AutoNoteApp(tk.Tk):
             return
         latest = reports[0]
         try:
-            self.clipboard_clear()
-            self.clipboard_append(str(latest.resolve()))
-            self.update_idletasks()
+            self._copy_to_clipboard(str(latest.resolve()))
         except tk.TclError as exc:
             self.notify("診断レポートZIPのパスをコピーできませんでした", level="error")
             messagebox.showerror("診断ZIPパス", str(exc))
@@ -9544,9 +10684,7 @@ class AutoNoteApp(tk.Tk):
             messagebox.showerror("送付記録コピーエラー", str(exc))
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(receipt_text.rstrip() + "\n")
-            self.update_idletasks()
+            self._copy_to_clipboard(receipt_text.rstrip() + "\n")
         except tk.TclError as exc:
             self.notify("クリップボードへコピーできませんでした", level="error")
             messagebox.showerror("送付記録コピーエラー", str(exc))
@@ -9580,9 +10718,7 @@ class AutoNoteApp(tk.Tk):
             )
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(order_note.rstrip() + "\n")
-            self.update_idletasks()
+            self._copy_to_clipboard(order_note.rstrip() + "\n")
         except tk.TclError as exc:
             self.notify("クリップボードへコピーできませんでした", level="error")
             messagebox.showerror("注文控えコピーエラー", str(exc))
@@ -9657,9 +10793,7 @@ class AutoNoteApp(tk.Tk):
             self.notify("購入者向けZIPに問題があるため送付文をコピーしませんでした", level="error")
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(message_text + "\n")
-            self.update_idletasks()
+            self._copy_to_clipboard(message_text + "\n")
         except tk.TclError as exc:
             self.notify("クリップボードへコピーできませんでした", level="error")
             messagebox.showerror("送付文コピーエラー", str(exc))
@@ -9747,9 +10881,7 @@ class AutoNoteApp(tk.Tk):
             return
         copied_path = package_path.resolve()
         try:
-            self.clipboard_clear()
-            self.clipboard_append(str(copied_path))
-            self.update_idletasks()
+            self._copy_to_clipboard(str(copied_path))
         except tk.TclError as exc:
             self.notify("クリップボードへコピーできませんでした", level="error")
             messagebox.showerror("ZIPパスコピーエラー", str(exc))
@@ -9822,9 +10954,7 @@ class AutoNoteApp(tk.Tk):
         ]
         sheet_text = "\n".join(sheet_lines)
         try:
-            self.clipboard_clear()
-            self.clipboard_append(sheet_text + "\n")
-            self.update_idletasks()
+            self._copy_to_clipboard(sheet_text + "\n")
         except tk.TclError as exc:
             self.notify("クリップボードへコピーできませんでした", level="error")
             messagebox.showerror("送付情報コピーエラー", str(exc))
@@ -10050,9 +11180,7 @@ class AutoNoteApp(tk.Tk):
         latest = bundles[0]
         self._refresh_support_summary()
         try:
-            self.clipboard_clear()
-            self.clipboard_append(str(latest.resolve()))
-            self.update_idletasks()
+            self._copy_to_clipboard(str(latest.resolve()))
         except tk.TclError as exc:
             self.notify("最新問い合わせ一式ZIPのパスをコピーできませんでした", level="error")
             messagebox.showerror("最新ZIPパス", str(exc))
@@ -10093,9 +11221,7 @@ class AutoNoteApp(tk.Tk):
             ]
         )
         try:
-            self.clipboard_clear()
-            self.clipboard_append(message)
-            self.update_idletasks()
+            self._copy_to_clipboard(message)
         except tk.TclError as exc:
             self.notify("サポート送付メモをコピーできませんでした", level="error")
             messagebox.showerror("送付文コピー", str(exc))
@@ -10139,7 +11265,10 @@ class AutoNoteApp(tk.Tk):
 
     def preview_cleanup_action(self) -> None:
         result = cleanup_generated_files(self.project_dir, dry_run=True)
-        self._set_text(self.diagnostics_text, format_cleanup_report(result, dry_run=True))
+        self._set_text(
+            self.diagnostics_text,
+            format_cleanup_report(result, dry_run=True, project_dir=self.project_dir),
+        )
         self.notebook.select(self.diagnostics_tab)
         self.notify("古い生成物候補を表示しました", level="success")
 
@@ -10150,7 +11279,17 @@ class AutoNoteApp(tk.Tk):
             include_releases=True,
             privacy_failed=True,
         )
-        self._set_text(self.diagnostics_text, format_cleanup_report(result, dry_run=True))
+        self._set_text(
+            self.diagnostics_text,
+            format_cleanup_report(
+                result,
+                dry_run=True,
+                privacy_failed=True,
+                include_releases=True,
+                project_dir=self.project_dir,
+                apply_command=privacy_failed_cleanup_apply_command(include_releases=True),
+            ),
+        )
         self.notebook.select(self.diagnostics_tab)
         self.notify(
             "プライバシー監査NGの生成物候補を表示しました",
@@ -10160,14 +11299,20 @@ class AutoNoteApp(tk.Tk):
     def apply_cleanup_action(self) -> None:
         preview = cleanup_generated_files(self.project_dir, dry_run=True)
         if not preview.items:
-            self._set_text(self.diagnostics_text, format_cleanup_report(preview, dry_run=True))
+            self._set_text(
+                self.diagnostics_text,
+                format_cleanup_report(preview, dry_run=True, project_dir=self.project_dir),
+            )
             self.notebook.select(self.diagnostics_tab)
             self.notify("整理対象はありません", level="success")
             return
         if not messagebox.askyesno("生成物整理", format_cleanup_confirmation(preview)):
             return
         result = cleanup_generated_files(self.project_dir, dry_run=False)
-        self._set_text(self.diagnostics_text, format_cleanup_report(result, dry_run=False))
+        self._set_text(
+            self.diagnostics_text,
+            format_cleanup_report(result, dry_run=False, project_dir=self.project_dir),
+        )
         self.notebook.select(self.diagnostics_tab)
         self.notify("古い生成物を整理しました", level="success")
 
@@ -10179,7 +11324,16 @@ class AutoNoteApp(tk.Tk):
             privacy_failed=True,
         )
         if not preview.items:
-            self._set_text(self.diagnostics_text, format_cleanup_report(preview, dry_run=True))
+            self._set_text(
+                self.diagnostics_text,
+                format_cleanup_report(
+                    preview,
+                    dry_run=True,
+                    privacy_failed=True,
+                    include_releases=True,
+                    project_dir=self.project_dir,
+                ),
+            )
             self.notebook.select(self.diagnostics_tab)
             self.notify("プライバシー監査NGの生成物はありません", level="success")
             return
@@ -10194,7 +11348,16 @@ class AutoNoteApp(tk.Tk):
             include_releases=True,
             privacy_failed=True,
         )
-        self._set_text(self.diagnostics_text, format_cleanup_report(result, dry_run=False))
+        self._set_text(
+            self.diagnostics_text,
+            format_cleanup_report(
+                result,
+                dry_run=False,
+                privacy_failed=True,
+                include_releases=True,
+                project_dir=self.project_dir,
+            ),
+        )
         self.notebook.select(self.diagnostics_tab)
         self.notify("プライバシー監査NGの生成物を整理しました", level="success")
 
@@ -10228,9 +11391,7 @@ class AutoNoteApp(tk.Tk):
             self.notify("コピーできるGUIログはまだありません", level="warning")
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(text)
-            self.update_idletasks()
+            self._copy_to_clipboard(text)
         except tk.TclError as exc:
             self.notify("GUIログをコピーできませんでした", level="error")
             messagebox.showerror("GUIログコピー", str(exc))
@@ -10323,9 +11484,7 @@ class AutoNoteApp(tk.Tk):
             self.notify("コピーできる復旧レポートはまだありません", level="warning")
             return
         try:
-            self.clipboard_clear()
-            self.clipboard_append(text)
-            self.update_idletasks()
+            self._copy_to_clipboard(text)
         except tk.TclError as exc:
             self.notify("復旧レポートをコピーできませんでした", level="error")
             messagebox.showerror("復旧レポートコピー", str(exc))
@@ -10394,7 +11553,6 @@ class AutoNoteApp(tk.Tk):
             self._set_text(self.check_text, text)
 
     def _set_text(self, widget: ScrolledText, text: str) -> None:
-        _style_text_widget(widget)
         widget.configure(state=tk.NORMAL)
         widget.delete("1.0", tk.END)
         widget.insert(tk.END, text)
@@ -10831,6 +11989,39 @@ def _home_sales_indicator_style(state: str) -> tuple[str, str, str]:
     }.get(state, ("CHECK", "#334155", "#ffffff"))
 
 
+def _home_sales_rc_target_text(
+    status: str,
+    *,
+    seller_remaining: int,
+    artifact_remaining: int,
+    artifact_ng_count: int,
+    artifact_stale_count: int,
+) -> str:
+    if artifact_ng_count:
+        return (
+            f"販売RC目途: BLOCKED / 生成物NG {artifact_ng_count}件を0件へ / "
+            "今回の目途: 危険生成物確認後に再判定 / 次: 危険生成物確認"
+        )
+    if artifact_remaining:
+        return (
+            f"販売RC目途: BLOCKED / 生成物不足 {artifact_remaining}件を作成 / "
+            "今回の目途: 販売一式作成まで / 次: 販売一括作成"
+        )
+    if seller_remaining:
+        return (
+            f"販売RC目途: NEAR RC / 販売者残件 {seller_remaining}件を保存 / "
+            "今回の目途: テンプレ適用で保存 / 次: テンプレ適用"
+        )
+    if artifact_stale_count:
+        return (
+            f"販売RC目途: NEAR RC / 更新待ち {artifact_stale_count}件を作り直し / "
+            "今回の目途: 販売一式更新 / 次: 販売一式更新"
+        )
+    if status == "READY TO VERIFY":
+        return "販売RC目途: READY / 今回の目途: 一括チェックで固定 / 次: 販売前一括チェック"
+    return "販売RC目途: NEAR RC / 今回の目途: 販売ナビ確認 / 次: 販売ナビ"
+
+
 def _support_bundle_indicator_style(text: str) -> tuple[str, str, str]:
     if text == "OK":
         return ("OK", "#047857", "#ffffff")
@@ -10992,7 +12183,33 @@ def _home_commercial_focus_text(settings: AppSettings) -> str:
     detail = _home_snapshot_brief(focus.detail, 54)
     if focus.status == "ready":
         return f"販売者次項目: {focus.label} / {label} - {detail}"
-    return f"販売者次項目: {focus.label} / {label} - {detail} / {focus.gui}"
+    action_summary = _home_commercial_focus_action_summary(settings)
+    return f"販売者次項目: {focus.label} / {label} - {detail} / {focus.gui}{action_summary}"
+
+
+def _home_commercial_focus_action_summary(settings: AppSettings) -> str:
+    labels: list[str] = []
+    for action in commercial_setup_next_actions(settings):
+        label = _home_commercial_action_label(action)
+        if label and label not in labels:
+            labels.append(label)
+    if not labels:
+        return ""
+    return " / 次: " + " + ".join(labels[:3])
+
+
+def _home_commercial_action_label(action: str) -> str:
+    if "販売者テンプレート" in action:
+        return "販売者テンプレート作成"
+    if "--terms-reviewed" in action or "--support-scope-confirmed" in action or "確認してから保存" in action:
+        return "確認フラグ保存"
+    if "https://" in action or "公開URL" in action:
+        return "公開URL修正"
+    if "販売素材へ反映" in action:
+        return "販売素材へ反映"
+    if "販売ナビ" in action:
+        return "販売ナビ確認"
+    return _home_snapshot_brief(action.split(" / CLI: ", 1)[0], 20)
 
 
 def _home_commercial_focus_button_label(status: str) -> str:
@@ -11432,7 +12649,9 @@ def _article_selection_rank(article: Article) -> int:
 def _backup_restore_confirmation(inspection) -> str:
     lines = [
         "選択したバックアップから記事、設定、アイデアを復元します。",
+        "注意: 現在の articles/ はバックアップ内容で置き換わり、バックアップ後に追加したファイルは削除されます。",
         "",
+        f"Restore status: {format_backup_restore_status(inspection)}",
         f"復元対象: {len(inspection.restorable_files)}件",
         f"記事: {len(inspection.article_files)}件",
         f"設定: {'あり' if inspection.has_settings else 'なし'}",
@@ -11443,8 +12662,27 @@ def _backup_restore_confirmation(inspection) -> str:
     return "\n".join(lines)
 
 
+def _backup_restore_blocked_message(inspection) -> str:
+    lines = [
+        "このバックアップは復元できません。",
+        "",
+        f"Restore status: {format_backup_restore_status(inspection)}",
+    ]
+    blockers = backup_restore_blockers(inspection)
+    if blockers:
+        lines.append("復元ブロッカー:")
+        lines.extend(f"- {blocker}" for blocker in blockers)
+    lines.extend(
+        [
+            "",
+            "診断タブのバックアップ確認結果を確認し、別のバックアップを選ぶか、新しいバックアップを作成してください。",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def _read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    return path.read_text(encoding="utf-8-sig", errors="replace")
 
 
 def _format_timestamp(value: float) -> str:

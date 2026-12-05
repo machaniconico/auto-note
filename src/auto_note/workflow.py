@@ -4,17 +4,20 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+import csv
 import hashlib
+import io
 import json
 import shutil
 import tempfile
 
 from .article import Article, ArticleError, load_article, read_markdown, write_markdown, write_text_atomic
 from .paths import unique_path
-from .scaffold import create_article
+from .scaffold import create_article, slugify
 
 
 STATUSES = {"draft", "ready", "scheduled", "published"}
+JST = timezone(timedelta(hours=9))
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,99 @@ def update_article_metadata(
     if tags is not None:
         metadata["tags"] = _clean_tags(tags)
     write_markdown(path, metadata, body)
+
+
+def due_scheduled_articles(
+    project_dir: Path, *, pattern: str = "*.md", now: datetime | None = None
+) -> list[Path]:
+    """Return the source paths of articles that are due to be published: status
+    == 'scheduled' and the parsed scheduled time is at or before `now` (default
+    datetime.now()), ordered oldest-scheduled first. Used by the GUI's opt-in
+    scheduled auto-publish. Comparison is naive local time, matching how
+    schedules are entered and how _scheduled_articles compares."""
+    reference = now or datetime.now()
+    articles_dir = project_dir / "articles"
+    due: list[tuple[datetime, Path]] = []
+    for article in _collect_articles(articles_dir, pattern):
+        if article.status != "scheduled" or not article.scheduled:
+            continue
+        try:
+            scheduled_at = _parse_schedule(article.scheduled)
+        except ArticleError:
+            continue
+        if scheduled_at <= reference:
+            due.append((scheduled_at, article.source))
+    return [source for _at, source in sorted(due, key=lambda item: item[0])]
+
+
+def duplicate_article(source: Path, *, articles_dir: Path | None = None) -> Path:
+    """Create a fresh draft copy of an article: same body and tags, title with a
+    'のコピー' suffix, status reset to draft, and schedule/publish metadata
+    cleared. Returns the new file path (collision-safe)."""
+    metadata, body = read_markdown(source)
+    metadata = dict(metadata)
+    base_title = str(metadata.get("title") or source.stem)
+    metadata["title"] = f"{base_title}のコピー"
+    metadata["status"] = "draft"
+    for key in ("scheduled", "published_at", "published_url", "publish"):
+        metadata.pop(key, None)
+    target_dir = articles_dir or source.parent
+    target = unique_path(target_dir / f"{slugify(metadata['title'])}.md")
+    write_markdown(target, metadata, body)
+    return target
+
+
+def published_articles(project_dir: Path, *, pattern: str = "*.md") -> list[Article]:
+    """All published articles, newest published_at first (blank dates sort last)."""
+    articles_dir = project_dir / "articles"
+    published = [a for a in _collect_articles(articles_dir, pattern) if a.status == "published"]
+    return sorted(
+        published,
+        key=lambda article: (article.published_at or "", article.source.name),
+        reverse=True,
+    )
+
+
+def format_published_history(
+    project_dir: Path, *, pattern: str = "*.md", now: datetime | None = None
+) -> str:
+    """Readable 公開実績 report: totals plus a newest-first list of published
+    articles with their date and URL."""
+    articles = published_articles(project_dir, pattern=pattern)
+    if not articles:
+        return "まだ公開済みの記事はありません。"
+    reference = now or datetime.now()
+    month_prefix = reference.strftime("%Y-%m")
+    this_month = sum(1 for article in articles if (article.published_at or "").startswith(month_prefix))
+    lines = [f"公開実績: 全{len(articles)}件 / 今月{this_month}件", ""]
+    for article in articles:
+        date = article.published_at or "(日時不明)"
+        url = article.published_url or "(URL未記録)"
+        lines.append(f"- {date} {article.title}")
+        lines.append(f"    {url}")
+    return "\n".join(lines)
+
+
+def export_published_history_csv(
+    project_dir: Path, *, pattern: str = "*.md", now: datetime | None = None
+) -> Path:
+    """Write the published history to .auto-note/reports/published-history-*.csv
+    (UTF-8 with BOM so Excel on Windows reads Japanese correctly). Returns the
+    written path."""
+    articles = published_articles(project_dir, pattern=pattern)
+    reference = now or datetime.now()
+    reports_dir = project_dir / ".auto-note" / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    path = reports_dir / f"published-history-{reference.strftime('%Y%m%d-%H%M%S')}.csv"
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["公開日時", "タイトル", "URL", "ファイル"])
+    for article in articles:
+        writer.writerow(
+            [article.published_at or "", article.title, article.published_url or "", article.source.name]
+        )
+    write_text_atomic(path, "\ufeff" + buffer.getvalue())
+    return path
 
 
 def format_plan(path: Path, *, pattern: str = "*.md") -> str:
@@ -318,7 +414,7 @@ def _scheduled_articles(path: Path, *, pattern: str, days: int) -> list[Article]
         except ArticleError:
             continue
         delta = (scheduled_at.date() - now.date()).days
-        if delta <= days:
+        if 0 <= delta <= days:
             articles.append(article)
     return sorted(articles, key=lambda article: _schedule_or_max(article.scheduled))
 
@@ -376,15 +472,15 @@ def _build_ics(articles: list[Article], *, include_private: bool) -> str:
         "X-WR-CALNAME:auto-note publishing plan",
     ]
     for index, article in enumerate(articles, start=1):
-        start = _parse_schedule(article.scheduled)
+        start = _parse_schedule(article.scheduled).replace(tzinfo=JST)
         end = start + timedelta(minutes=30)
         lines.extend(
             [
                 "BEGIN:VEVENT",
                 f"UID:{_event_uid(article)}",
                 f"DTSTAMP:{now}",
-                f"DTSTART:{start:%Y%m%dT%H%M%S}",
-                f"DTEND:{end:%Y%m%dT%H%M%S}",
+                f"DTSTART:{start.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}",
+                f"DTEND:{end.astimezone(timezone.utc):%Y%m%dT%H%M%SZ}",
                 f"SUMMARY:{_ical_escape(_event_summary(article, index=index, include_private=include_private))}",
                 f"DESCRIPTION:{_ical_escape(_event_description(article, index=index, include_private=include_private))}",
                 "CATEGORIES:auto-note,note",

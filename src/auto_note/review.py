@@ -54,11 +54,34 @@ def review_article(article: Article, *, append_tags: bool = False) -> ArticleRev
     return ArticleReview(article=article, score=score, items=items)
 
 
+_REVIEW_CACHE: dict[tuple[str, int, int, bool], ArticleReview] = {}
+
+
+def clear_review_cache() -> None:
+    _REVIEW_CACHE.clear()
+
+
+def _review_file_cached(file: Path, *, append_tags: bool) -> ArticleReview:
+    try:
+        stat = file.stat()
+    except OSError:
+        return review_article(load_article(file), append_tags=append_tags)
+    key = (str(file.resolve()), stat.st_mtime_ns, stat.st_size, append_tags)
+    cached = _REVIEW_CACHE.get(key)
+    if cached is not None:
+        return cached
+    review = review_article(load_article(file), append_tags=append_tags)
+    for stale in [k for k in _REVIEW_CACHE if k[0] == key[0] and k != key]:
+        _REVIEW_CACHE.pop(stale, None)
+    _REVIEW_CACHE[key] = review
+    return review
+
+
 def review_path(path: Path, *, pattern: str = "*.md", append_tags: bool = False) -> list[ArticleReview]:
     files = _collect_markdown_files(path, pattern)
     if not files:
         raise ArticleError(f"No markdown files found in {path}.")
-    return [review_article(load_article(file), append_tags=append_tags) for file in files]
+    return [_review_file_cached(file, append_tags=append_tags) for file in files]
 
 
 def format_review_report(reviews: list[ArticleReview], *, include_private: bool = True) -> str:
@@ -141,7 +164,8 @@ def _review_body(article: Article, body: str, items: list[ReviewItem]) -> None:
 
 
 def _review_structure(body: str, items: list[ReviewItem]) -> None:
-    headings = re.findall(r"^#{2,3}\s+(.+?)\s*$", body, flags=re.MULTILINE)
+    stripped = re.sub(r"```.*?```", "", body, flags=re.DOTALL)
+    headings = re.findall(r"^#{2,3}\s+(.+?)\s*$", stripped, flags=re.MULTILINE)
     if not headings:
         _add(items, "構成", "improve", "本文見出しがありません。", "2-4個の見出しに分けて、流し読みできる形にします。", 10)
     elif len(headings) == 1:
@@ -161,7 +185,8 @@ def _review_opening(body: str, items: list[ReviewItem]) -> None:
 
 
 def _review_ending(body: str, items: list[ReviewItem]) -> None:
-    tail = _plain_text(body[-900:])
+    cleaned = _plain_text(body)
+    tail = cleaned[-900:]
     if re.search(r"(まとめ|最後に|結論|次に|試して|コメント|フォロー|スキ|シェア|相談|登録|購入|参加)", tail):
         _add(items, "締め", "ok", "締めに要約または次の行動が入っています。", "")
     else:

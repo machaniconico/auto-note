@@ -33,9 +33,23 @@ jobs:
         shell: pwsh
         run: python -m compileall src tests
 
+      - name: Expand 8.3 short temp path
+        shell: pwsh
+        # runner の TEMP は RUNNER~1 の短縮形で、resolve() 後のパスと文字列比較が食い違う
+        run: |
+          $long = (Get-Item $env:TEMP).FullName
+          "TEMP=$long" >> $env:GITHUB_ENV
+          "TMP=$long" >> $env:GITHUB_ENV
+
       - name: Run unit tests
         shell: pwsh
+        timeout-minutes: 10
         run: python -m unittest discover -s tests
+
+      - name: Create project virtualenv for diagnostics
+        shell: pwsh
+        # quality gate の診断はプロジェクト直下の .venv を必須とみなす(利用者環境と同じ配置)
+        run: python -m venv .venv
 
       - name: Run product quality gate
         shell: pwsh

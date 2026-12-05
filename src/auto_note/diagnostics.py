@@ -14,7 +14,8 @@ import tempfile
 import zipfile
 
 from . import __version__
-from .app_info import read_install_info
+from .app_info import inspect_install_info, list_install_info_recovery_files
+from .archive_safety import verify_zip_member_names, verify_zip_regular_entries
 from .article import ArticleError, load_article
 from .commercial_setup import (
     commercial_setup_completion,
@@ -24,8 +25,22 @@ from .commercial_setup import (
 )
 from .inspect import inspect_article
 from .paths import unique_path
+from .privacy_actions import (
+    PRIVACY_FAILED_CLEANUP_RC_RECHECK,
+    privacy_failed_cleanup_apply_command,
+    privacy_failed_cleanup_command,
+)
 from .settings import inspect_settings, list_settings_recovery_files, load_settings
 from .workflow import inspect_ideas, list_idea_recovery_files
+
+
+INSTALL_HELPER_PATHS = (
+    Path("auto-note safe display.lnk"),
+    Path("shortcuts") / "install-auto-note.bat",
+    Path("shortcuts") / "uninstall-auto-note.bat",
+    Path("scripts") / "install-auto-note.ps1",
+    Path("scripts") / "uninstall-auto-note.ps1",
+)
 
 
 @dataclass(frozen=True)
@@ -69,6 +84,20 @@ REQUIRED_DIAGNOSTIC_REPORT_FILES = (
 
 DIAGNOSTIC_PREVIEW_SECTION_LIMIT = 900
 DIAGNOSTIC_PREVIEW_MAINTENANCE_LIMIT = 1600
+DIAGNOSTIC_PREVIEW_MAINTENANCE_REQUIRED_PREFIXES = (
+    "latest_support_request:",
+    "latest_support_bundle:",
+    "latest_support_bundle_verified:",
+    "latest_support_bundle_age_hours:",
+    "latest_support_bundle_freshness:",
+    "latest_backup_restore_status:",
+    "latest_backup_restore_blockers:",
+    "latest_backup_unsafe_files:",
+    "latest_backup_unsafe_examples:",
+    "privacy_failed_cleanup_next:",
+    "privacy_failed_cleanup_apply:",
+    "privacy_failed_cleanup_rc_recheck:",
+)
 DIAGNOSTIC_PREVIEW_OMITTED_SECTIONS = {
     "first-run.txt": "First-run checklist / 初回チェック",
     "acceptance.txt": "Acceptance check / 受入チェック",
@@ -150,6 +179,7 @@ def run_diagnostics(project_dir: Path) -> list[DiagnosticItem]:
         _check_path(project_dir / "auto-note-gui.bat", "GUI launcher"),
         _check_path(project_dir / "auto-note.lnk", "GUI shortcut"),
         _check_path(project_dir / ".venv" / "Scripts" / "python.exe", "virtualenv python"),
+        _install_helpers_item(project_dir),
         _settings_item(project_dir),
         _commercial_setup_item(project_dir),
         _ideas_item(project_dir),
@@ -183,28 +213,62 @@ def _commercial_setup_item(project_dir: Path) -> DiagnosticItem:
 
 
 def create_diagnostic_report(project_dir: Path, *, include_private: bool = False) -> Path:
+    from .acceptance import run_acceptance_check
+    from .action_plan import build_action_plan
+    from .commercial import run_commercial_readiness
+    from .first_run import run_first_run_checklist
+    from .privacy import run_privacy_audit
+    from .quickstart import run_quickstart
+    from .readiness import run_readiness
+    from .selftest import run_self_test
+
     reports_dir = project_dir / ".auto-note" / "diagnostics"
-    reports_dir.mkdir(parents=True, exist_ok=True)
     report_path = unique_path(reports_dir / f"auto-note-diagnostic-{datetime.now():%Y%m%d-%H%M%S}.zip")
+
+    shared_readiness = run_readiness(project_dir)
+    shared_quickstart = run_quickstart(project_dir)
+    shared_self_test = run_self_test(project_dir, readiness=shared_readiness, quickstart=shared_quickstart)
+    shared_first_run = run_first_run_checklist(
+        project_dir,
+        self_test=shared_self_test,
+        quickstart=shared_quickstart,
+        readiness=shared_readiness,
+    )
+    shared_acceptance = run_acceptance_check(
+        project_dir,
+        first_run=shared_first_run,
+        self_test=shared_self_test,
+    )
+    shared_action_plan = build_action_plan(project_dir, readiness=shared_readiness, quickstart=shared_quickstart)
+    shared_privacy = run_privacy_audit(project_dir)
+    shared_commercial = run_commercial_readiness(
+        project_dir,
+        acceptance=shared_acceptance,
+        privacy=shared_privacy,
+    )
 
     diagnostics = format_diagnostics(run_diagnostics(project_dir))
     article_index = _build_article_index(project_dir, include_private=include_private)
     article_review = _build_article_review_report(project_dir, include_private=include_private)
-    first_run = _build_first_run_report(project_dir)
-    acceptance = _build_acceptance_report(project_dir)
-    self_test = _build_self_test_report(project_dir)
-    action_plan = _build_action_plan_report(project_dir)
+    first_run = _build_first_run_report(project_dir, report=shared_first_run)
+    acceptance = _build_acceptance_report(project_dir, report=shared_acceptance)
+    self_test = _build_self_test_report(project_dir, report=shared_self_test)
+    action_plan = _build_action_plan_report(project_dir, report=shared_action_plan)
     overview = _build_overview_report(project_dir, include_private=include_private)
     calendar = _build_calendar_report(project_dir, include_private=include_private)
-    quickstart = _build_quickstart_report(project_dir, include_private=include_private)
+    quickstart = _build_quickstart_report(
+        project_dir,
+        include_private=include_private,
+        report=shared_quickstart,
+    )
     publish_ready = _build_publish_ready_report(project_dir, include_private=include_private)
     improvement_plan = _build_improvement_plan_report(project_dir, include_private=include_private)
     publish_queue = _build_publish_queue_report(project_dir, include_private=include_private)
     gui_smoke = _build_gui_smoke_report(project_dir)
     preflight = _build_preflight_report(project_dir)
     troubleshoot = _build_troubleshoot_report(project_dir)
-    readiness = _build_readiness_report(project_dir)
-    commercial_readiness = _build_commercial_readiness_report(project_dir)
+    readiness = _build_readiness_report(project_dir, report=shared_readiness)
+    commercial_readiness = _build_commercial_readiness_report(project_dir, report=shared_commercial)
     commercial_setup_template = _build_commercial_setup_template_report(project_dir)
     sales_plan = _build_sales_plan_report(project_dir)
     sales_materials = _build_sales_materials_report(project_dir)
@@ -244,44 +308,54 @@ def create_diagnostic_report(project_dir: Path, *, include_private: bool = False
         quality = mask_text(quality, project_dir)
         maintenance = mask_text(maintenance, project_dir)
 
-    with zipfile.ZipFile(report_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("diagnostics.txt", diagnostics + "\n")
-        archive.writestr("article-index.txt", article_index + "\n")
-        archive.writestr("article-review.txt", article_review + "\n")
-        archive.writestr("first-run.txt", first_run + "\n")
-        archive.writestr("acceptance.txt", acceptance + "\n")
-        archive.writestr("self-test.txt", self_test + "\n")
-        archive.writestr("action-plan.txt", action_plan + "\n")
-        archive.writestr("overview.txt", overview + "\n")
-        archive.writestr("calendar.txt", calendar + "\n")
-        archive.writestr("quickstart.txt", quickstart + "\n")
-        archive.writestr("publish-ready.txt", publish_ready + "\n")
-        archive.writestr("improvement-plan.txt", improvement_plan + "\n")
-        archive.writestr("publish-queue.txt", publish_queue + "\n")
-        archive.writestr("gui-smoke.txt", gui_smoke + "\n")
-        archive.writestr("preflight.txt", preflight + "\n")
-        archive.writestr("troubleshoot.txt", troubleshoot + "\n")
-        archive.writestr("settings-summary.txt", _build_settings_summary(project_dir))
-        archive.writestr("readiness.txt", readiness + "\n")
-        archive.writestr("commercial-readiness.txt", commercial_readiness + "\n")
-        archive.writestr("commercial-setup-template.txt", commercial_setup_template + "\n")
-        archive.writestr("sales-plan.txt", sales_plan + "\n")
-        archive.writestr("sales-materials.txt", sales_materials + "\n")
-        archive.writestr("sales-finalize.txt", sales_finalize + "\n")
-        archive.writestr("sales-launch.txt", sales_launch + "\n")
-        archive.writestr("seller-send-checklist.txt", seller_send_checklist + "\n")
-        archive.writestr("sales-evidence-manifest.json", sales_evidence_manifest + "\n")
-        archive.writestr("product-quality.txt", product_quality + "\n")
-        archive.writestr("quality.txt", quality + "\n")
-        archive.writestr("maintenance-summary.txt", maintenance + "\n")
-        _write_text_file(archive, project_dir, ".auto-note/gui-error.log", include_private=include_private)
-        path = project_dir / "pyproject.toml"
-        if path.exists() and path.is_file():
-            archive.write(path, "pyproject.toml")
-        if include_private:
-            settings_path = project_dir / ".auto-note" / "settings.json"
-            if settings_path.exists():
-                archive.write(settings_path, ".auto-note/settings.json")
+    temp_path = reports_dir / f".{report_path.name}.tmp"
+    try:
+        reports_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RuntimeError(f"could not create diagnostic reports directory: {reports_dir}") from exc
+    try:
+        with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("diagnostics.txt", diagnostics + "\n")
+            archive.writestr("article-index.txt", article_index + "\n")
+            archive.writestr("article-review.txt", article_review + "\n")
+            archive.writestr("first-run.txt", first_run + "\n")
+            archive.writestr("acceptance.txt", acceptance + "\n")
+            archive.writestr("self-test.txt", self_test + "\n")
+            archive.writestr("action-plan.txt", action_plan + "\n")
+            archive.writestr("overview.txt", overview + "\n")
+            archive.writestr("calendar.txt", calendar + "\n")
+            archive.writestr("quickstart.txt", quickstart + "\n")
+            archive.writestr("publish-ready.txt", publish_ready + "\n")
+            archive.writestr("improvement-plan.txt", improvement_plan + "\n")
+            archive.writestr("publish-queue.txt", publish_queue + "\n")
+            archive.writestr("gui-smoke.txt", gui_smoke + "\n")
+            archive.writestr("preflight.txt", preflight + "\n")
+            archive.writestr("troubleshoot.txt", troubleshoot + "\n")
+            archive.writestr("settings-summary.txt", _build_settings_summary(project_dir))
+            archive.writestr("readiness.txt", readiness + "\n")
+            archive.writestr("commercial-readiness.txt", commercial_readiness + "\n")
+            archive.writestr("commercial-setup-template.txt", commercial_setup_template + "\n")
+            archive.writestr("sales-plan.txt", sales_plan + "\n")
+            archive.writestr("sales-materials.txt", sales_materials + "\n")
+            archive.writestr("sales-finalize.txt", sales_finalize + "\n")
+            archive.writestr("sales-launch.txt", sales_launch + "\n")
+            archive.writestr("seller-send-checklist.txt", seller_send_checklist + "\n")
+            archive.writestr("sales-evidence-manifest.json", sales_evidence_manifest + "\n")
+            archive.writestr("product-quality.txt", product_quality + "\n")
+            archive.writestr("quality.txt", quality + "\n")
+            archive.writestr("maintenance-summary.txt", maintenance + "\n")
+            _write_text_file(archive, project_dir, ".auto-note/gui-error.log", include_private=include_private)
+            path = project_dir / "pyproject.toml"
+            if path.exists() and path.is_file():
+                archive.write(path, "pyproject.toml")
+            if include_private:
+                settings_path = project_dir / ".auto-note" / "settings.json"
+                if settings_path.exists():
+                    archive.write(settings_path, ".auto-note/settings.json")
+        temp_path.replace(report_path)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
 
     return report_path
 
@@ -292,17 +366,23 @@ def create_support_diagnostic_report(project_dir: Path, *, include_private: bool
     report_path = unique_path(reports_dir / f"auto-note-support-diagnostic-{datetime.now():%Y%m%d-%H%M%S}.zip")
     sections = _build_support_diagnostic_sections(project_dir, include_private=include_private)
 
-    with zipfile.ZipFile(report_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name in REQUIRED_DIAGNOSTIC_REPORT_FILES:
-            archive.writestr(name, sections.get(name, "(empty)") + "\n")
-        _write_text_file(archive, project_dir, ".auto-note/gui-error.log", include_private=include_private)
-        path = project_dir / "pyproject.toml"
-        if path.exists() and path.is_file():
-            archive.write(path, "pyproject.toml")
-        if include_private:
-            settings_path = project_dir / ".auto-note" / "settings.json"
-            if settings_path.exists():
-                archive.write(settings_path, ".auto-note/settings.json")
+    temp_path = reports_dir / f".{report_path.name}.tmp"
+    try:
+        with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in REQUIRED_DIAGNOSTIC_REPORT_FILES:
+                archive.writestr(name, sections.get(name, "(empty)") + "\n")
+            _write_text_file(archive, project_dir, ".auto-note/gui-error.log", include_private=include_private)
+            path = project_dir / "pyproject.toml"
+            if path.exists() and path.is_file():
+                archive.write(path, "pyproject.toml")
+            if include_private:
+                settings_path = project_dir / ".auto-note" / "settings.json"
+                if settings_path.exists():
+                    archive.write(settings_path, ".auto-note/settings.json")
+        temp_path.replace(report_path)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
 
     return report_path
 
@@ -453,13 +533,7 @@ def preview_diagnostic_report(project_dir: Path, *, include_private: bool = Fals
             else DIAGNOSTIC_PREVIEW_SECTION_LIMIT
         )
         required_prefixes = (
-            (
-                "latest_support_request:",
-                "latest_support_bundle:",
-                "latest_support_bundle_verified:",
-                "latest_support_bundle_age_hours:",
-                "latest_support_bundle_freshness:",
-            )
+            DIAGNOSTIC_PREVIEW_MAINTENANCE_REQUIRED_PREFIXES
             if name == "maintenance-summary.txt"
             else ()
         )
@@ -484,7 +558,6 @@ def mask_text(text: str, project_dir: Path) -> str:
         project_dir.resolve().as_posix(): "<PROJECT_DIR>",
         str(Path.home()): "<HOME>",
         Path.home().as_posix(): "<HOME>",
-        Path.home().name: "<USER>",
     }
     for value, replacement in sorted(replacements.items(), key=lambda item: len(item[0]), reverse=True):
         if value:
@@ -523,6 +596,7 @@ def _verify_diagnostic_archive(archive: zipfile.ZipFile) -> list[str]:
     names = archive.namelist()
     name_set = set(names)
     errors.extend(_verify_diagnostic_archive_names(names))
+    errors.extend(_verify_diagnostic_archive_entries(archive))
     bad_member = archive.testzip()
     if bad_member:
         errors.append(f"CRC check failed: {bad_member}")
@@ -543,21 +617,11 @@ def format_diagnostic_report_verification(report_path: Path, errors: list[str]) 
 
 
 def _verify_diagnostic_archive_names(names: list[str]) -> list[str]:
-    errors: list[str] = []
-    seen: set[str] = set()
-    for name in names:
-        normalized = name.replace("\\", "/")
-        parts = [part for part in normalized.split("/") if part]
-        if not normalized or normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
-            errors.append(f"unsafe file name: {name}")
-        if any(part == ".." or ":" in part for part in parts):
-            errors.append(f"unsafe file name: {name}")
-        if normalized != name:
-            errors.append(f"non-normalized file name: {name}")
-        if name in seen:
-            errors.append(f"duplicate file name: {name}")
-        seen.add(name)
-    return errors
+    return verify_zip_member_names(names, unsafe_label="unsafe file name", duplicate_label="duplicate file name")
+
+
+def _verify_diagnostic_archive_entries(archive: zipfile.ZipFile) -> list[str]:
+    return verify_zip_regular_entries(archive)
 
 
 def _format_diagnostic_report_verification_details(report_path: Path) -> list[str]:
@@ -605,13 +669,36 @@ def _check_writable(project_dir: Path) -> DiagnosticItem:
     return DiagnosticItem("project writable", True, os.fspath(project_dir))
 
 
+def _install_helpers_item(project_dir: Path) -> DiagnosticItem:
+    missing = [path for path in INSTALL_HELPER_PATHS if not (project_dir / path).exists()]
+    if missing:
+        missing_text = ", ".join(os.fspath(path) for path in missing)
+        return DiagnosticItem(
+            "install helpers",
+            False,
+            f"missing: {missing_text}; reinstall from shortcuts\\install-auto-note.bat if this is an installed copy",
+        )
+    found_text = ", ".join(os.fspath(path) for path in INSTALL_HELPER_PATHS)
+    return DiagnosticItem("install helpers", True, f"all required install helpers found: {found_text}")
+
+
 def _install_info_item(project_dir: Path) -> DiagnosticItem:
-    info = read_install_info(project_dir)
+    status = inspect_install_info(project_dir)
+    recovery_files = list_install_info_recovery_files(project_dir)
+    info = status.info
     if not info:
-        return DiagnosticItem("install info", True, "not created yet")
+        detail = status.detail
+        if recovery_files:
+            detail += f", recovery backups: {len(recovery_files)}"
+        return DiagnosticItem("install info", status.ok, detail)
     backup = info.preinstall_backup or "(none)"
-    detail = f"version={info.version or '(unknown)'}, installed_at={info.installed_at or '(unknown)'}, backup={backup}"
-    return DiagnosticItem("install info", True, detail)
+    detail = (
+        f"version={info.version or '(unknown)'}, installed_at={info.installed_at or '(unknown)'}, "
+        f"backup={backup}, status={status.detail}"
+    )
+    if recovery_files:
+        detail += f", recovery backups: {len(recovery_files)}"
+    return DiagnosticItem("install info", status.ok, detail)
 
 
 def _settings_item(project_dir: Path) -> DiagnosticItem:
@@ -719,16 +806,19 @@ def _build_troubleshoot_report(project_dir: Path) -> str:
     return format_troubleshoot_report(run_troubleshoot(project_dir))
 
 
-def _build_quickstart_report(project_dir: Path, *, include_private: bool = False) -> str:
+def _build_quickstart_report(project_dir: Path, *, include_private: bool = False, report=None) -> str:
     from .quickstart import format_quickstart_report, run_quickstart
 
-    return format_quickstart_report(run_quickstart(project_dir), include_private=include_private)
+    return format_quickstart_report(
+        report if report is not None else run_quickstart(project_dir),
+        include_private=include_private,
+    )
 
 
-def _build_action_plan_report(project_dir: Path) -> str:
+def _build_action_plan_report(project_dir: Path, report=None) -> str:
     from .action_plan import build_action_plan, format_action_plan
 
-    return format_action_plan(build_action_plan(project_dir))
+    return format_action_plan(report if report is not None else build_action_plan(project_dir))
 
 
 def _build_overview_report(project_dir: Path, *, include_private: bool = False) -> str:
@@ -750,22 +840,22 @@ def _build_calendar_report(project_dir: Path, *, include_private: bool = False) 
     )
 
 
-def _build_first_run_report(project_dir: Path) -> str:
+def _build_first_run_report(project_dir: Path, report=None) -> str:
     from .first_run import format_first_run_report, run_first_run_checklist
 
-    return format_first_run_report(run_first_run_checklist(project_dir))
+    return format_first_run_report(report if report is not None else run_first_run_checklist(project_dir))
 
 
-def _build_acceptance_report(project_dir: Path) -> str:
+def _build_acceptance_report(project_dir: Path, report=None) -> str:
     from .acceptance import format_acceptance_report, run_acceptance_check
 
-    return format_acceptance_report(run_acceptance_check(project_dir))
+    return format_acceptance_report(report if report is not None else run_acceptance_check(project_dir))
 
 
-def _build_self_test_report(project_dir: Path) -> str:
+def _build_self_test_report(project_dir: Path, report=None) -> str:
     from .selftest import format_self_test_report, run_self_test
 
-    return format_self_test_report(run_self_test(project_dir))
+    return format_self_test_report(report if report is not None else run_self_test(project_dir))
 
 
 def _build_publish_ready_report(project_dir: Path, *, include_private: bool = False) -> str:
@@ -855,16 +945,16 @@ def _build_gui_smoke_report(project_dir: Path) -> str:
     return "\n".join(lines)
 
 
-def _build_readiness_report(project_dir: Path) -> str:
+def _build_readiness_report(project_dir: Path, report=None) -> str:
     from .readiness import format_readiness_report, run_readiness
 
-    return format_readiness_report(run_readiness(project_dir))
+    return format_readiness_report(report if report is not None else run_readiness(project_dir))
 
 
-def _build_commercial_readiness_report(project_dir: Path) -> str:
+def _build_commercial_readiness_report(project_dir: Path, report=None) -> str:
     from .commercial import format_commercial_readiness_report, run_commercial_readiness
 
-    return format_commercial_readiness_report(run_commercial_readiness(project_dir))
+    return format_commercial_readiness_report(report if report is not None else run_commercial_readiness(project_dir))
 
 
 def _build_commercial_setup_template_report(project_dir: Path) -> str:
@@ -966,7 +1056,13 @@ def _build_quality_report(project_dir: Path, *, include_articles: bool = True) -
 
 def _build_maintenance_summary(project_dir: Path) -> str:
     from .acceptance import list_acceptance_reports
-    from .backup import inspect_backup, list_backups
+    from .backup import (
+        backup_restore_blockers,
+        format_backup_restore_status,
+        format_unsafe_backup_entries,
+        inspect_backup,
+        list_backups,
+    )
     from .commercial import list_commercial_policy_reviews, list_commercial_readiness_reports
     from .commercial_setup import list_commercial_setup_templates
     from .export import list_reports
@@ -1075,7 +1171,9 @@ def _build_maintenance_summary(project_dir: Path) -> str:
         f"privacy_failed_cleanup_candidates_including_releases: {len(privacy_failed)}",
     ]
     if privacy_failed:
-        lines.append("privacy_failed_cleanup_next: auto-note cleanup --project-dir . --privacy-failed --include-releases")
+        lines.append(f"privacy_failed_cleanup_next: {privacy_failed_cleanup_command(include_releases=True)}")
+        lines.append(f"privacy_failed_cleanup_apply: {privacy_failed_cleanup_apply_command(include_releases=True)}")
+        lines.append(f"privacy_failed_cleanup_rc_recheck: {PRIVACY_FAILED_CLEANUP_RC_RECHECK}")
     if backups:
         latest_backup = backups[0]
         lines.append(f"latest_backup: {latest_backup.name}")
@@ -1086,9 +1184,17 @@ def _build_maintenance_summary(project_dir: Path) -> str:
             lines.append(f"latest_backup_error: {exc}")
         else:
             lines.append(f"latest_backup_verified: {'yes' if backup_inspection.ok else 'no'}")
+            restore_status = format_backup_restore_status(backup_inspection)
+            lines.append(f"latest_backup_restore_status: {restore_status}")
+            restore_blockers = backup_restore_blockers(backup_inspection)
+            if restore_blockers:
+                lines.append(f"latest_backup_restore_blockers: {'; '.join(restore_blockers)}")
             lines.append(f"latest_backup_restorable_files: {len(backup_inspection.restorable_files)}")
             if backup_inspection.unsafe_files:
                 lines.append(f"latest_backup_unsafe_files: {len(backup_inspection.unsafe_files)}")
+                lines.append(
+                    f"latest_backup_unsafe_examples: {format_unsafe_backup_entries(backup_inspection.unsafe_files)}"
+                )
     if releases:
         latest_release = releases[0]
         errors = verify_release_package(latest_release)
