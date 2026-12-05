@@ -5700,6 +5700,20 @@ class AutoNoteApp(tk.Tk):
             self._release_check_thread = None
             self.destroy()
 
+    def destroy(self) -> None:
+        # Tk keeps every pending after() callback (including untracked lambdas and
+        # after(0) hand-backs) alive past destroy; cancel them all so none fires
+        # against a dead interpreter ('invalid command name ... ("after" script)').
+        try:
+            for job in self.tk.splitlist(self.tk.call("after", "info")):
+                try:
+                    self.after_cancel(job)
+                except tk.TclError:
+                    pass
+        except tk.TclError:
+            pass
+        super().destroy()
+
     def open_helper(self) -> None:
         article = self.selected_or_warn(auto_select=True)
         if not article:

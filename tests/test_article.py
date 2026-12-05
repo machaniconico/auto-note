@@ -10114,7 +10114,25 @@ def _png_bytes(*, width: int, height: int) -> bytes:
     )
 
 
-class ThreadedButtonTests(unittest.TestCase):
+GUI_TEST_TIMEOUT_SECONDS = 120
+
+
+class GuiTestCase(unittest.TestCase):
+    """Per-test hard time limit for Tk tests. A modal dialog or wait() left
+    unmocked blocks the main thread forever; on timeout dump every thread's
+    stack via faulthandler and exit non-zero so CI fails fast with a trace."""
+
+    def setUp(self) -> None:
+        import faulthandler
+        import sys
+
+        super().setUp()
+        sys.stderr.write(f"\n[gui-test] {self.id()}\n")
+        faulthandler.dump_traceback_later(GUI_TEST_TIMEOUT_SECONDS, exit=True)
+        self.addCleanup(faulthandler.cancel_dump_traceback_later)
+
+
+class ThreadedButtonTests(GuiTestCase):
     """Verify the readiness/quickstart buttons run their work off the Tk thread
     and marshal the quickstart result back through the Tk event loop."""
 
@@ -10181,7 +10199,7 @@ class ThreadedButtonTests(unittest.TestCase):
                 app.destroy()
 
 
-class RefreshArticlesGuardTests(unittest.TestCase):
+class RefreshArticlesGuardTests(GuiTestCase):
     """The dirty-fingerprint guard in refresh_articles must skip the per-row
     rebuild when the directory listing and filters are unchanged, yet keep
     article_paths and the tree populated, and rebuild when an article changes."""
@@ -10235,7 +10253,7 @@ class RefreshArticlesGuardTests(unittest.TestCase):
                 app.destroy()
 
 
-class HomeRefreshThreadingTests(unittest.TestCase):
+class HomeRefreshThreadingTests(GuiTestCase):
     """The home refresh computes off the Tk main thread and marshals its result
     back through the event loop, leaving the home text populated."""
 
@@ -10285,7 +10303,7 @@ class HomeRefreshThreadingTests(unittest.TestCase):
                 app.destroy()
 
 
-class BrowserPostActionTests(unittest.TestCase):
+class BrowserPostActionTests(GuiTestCase):
     """The 'ブラウザで下書き作成' action dispatches the Playwright fill onto a worker
     thread, degrades gracefully when Playwright is missing, and respects the
     pre-post safety gate. The live browser drive itself is not exercised here
@@ -10534,8 +10552,12 @@ class BrowserPostActionTests(unittest.TestCase):
             try:
                 self._drain(app, "_home_refresh_thread")
                 orig = gui._import_browser
+                orig_ask = gui.messagebox.askyesno
                 gui._import_browser = lambda: fake_browser
+                # publish=True opens a modal askyesno; unmocked it blocks the main thread forever.
+                gui.messagebox.askyesno = lambda *a, **k: True
                 self.addCleanup(setattr, gui, "_import_browser", orig)
+                self.addCleanup(setattr, gui.messagebox, "askyesno", orig_ask)
                 app.confirm_helper_safety = lambda article: True
                 recorded = []
                 app.notify = lambda message, **kwargs: recorded.append(message)
@@ -10776,7 +10798,7 @@ class DuplicateArticleTests(unittest.TestCase):
             self.assertEqual(copy.tags, original.tags)
 
 
-class AutoPublishGraceSettingTests(unittest.TestCase):
+class AutoPublishGraceSettingTests(GuiTestCase):
     def test_setting_round_trips_and_clamps(self) -> None:
         from dataclasses import replace
         from auto_note.settings import DEFAULT_SETTINGS, load_settings, save_settings

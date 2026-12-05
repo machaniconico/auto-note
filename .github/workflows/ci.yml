@@ -35,6 +35,7 @@ jobs:
 
       - name: Run unit tests
         shell: pwsh
+        timeout-minutes: 10
         run: python -m unittest discover -s tests
 
       - name: Run product quality gate
