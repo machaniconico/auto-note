@@ -69,7 +69,7 @@ export interface EditorActions {
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
 
-/** 「いいえ」を選んだ記事。同じ起動中は復元を再提案しない。 */
+/** 復元提案を抑止する記事。新しい復元可能な自動保存ができたら解除する。 */
 const declinedRestore = new Set<string>();
 
 const UNREADABLE_REASONS: Record<string, string> = {
@@ -221,8 +221,10 @@ export function createEditorStore(queryClient: QueryClient) {
           path: start.doc.path, text: start.textSnapshot,
         });
         if (!matches(start)) return "unavailable";
+        const recoverable = result.written && result.sizeBytes > 0;
+        if (recoverable) declinedRestore.delete(start.doc.path);
         set({ autosaveFailed: false });
-        return result.written && result.sizeBytes > 0 ? "recoverable" : "unavailable";
+        return recoverable ? "recoverable" : "unavailable";
       } catch (cause) {
         if (!matches(start)) return "unavailable";
         set({ autosaveFailed: true, ...(reportError ? { error: toRpcError(cause) } : {}) });

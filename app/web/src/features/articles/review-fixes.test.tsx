@@ -594,6 +594,55 @@ test("review2-f7 a failed history restore allows a later draft recovery", async 
   expect(store.getState().dialog?.kind).toBe("restore");
 });
 
+test.each([
+  ["review3-f1 a successful history restore keeps later drafts recoverable", "history"],
+  ["review3-f1b declining an offer does not hide a newer draft", "decline"],
+] as const)("%s", async (_name, source) => {
+  const path = `articles/${source}-restore.md`;
+  let draft = "earlier draft";
+  let savedText = TEXT_A;
+  handlers["history.restore"] = () => {
+    savedText = "restored history";
+    return { ...ref(path, "restored"), beforeRestoreId: "rev-2" };
+  };
+  handlers["autosave.write"] = (p) => {
+    expect(p.path).toBe(path);
+    draft = String(p.text);
+    return { written: true, cleared: false, sizeBytes: draft.length, updatedAtMs: 5000 };
+  };
+  handlers["articles.get"] = (p) => p.path === path ? {
+    ...(articleGet(path, savedText) as object),
+    autosave: { ...NO_AUTOSAVE, restorable: source === "decline" || draft === "later draft" },
+  } : articleGet(String(p.path));
+
+  const store = createEditorStore(new QueryClient());
+  const actions = store.getState();
+  await actions.requestSelect(path);
+  if (source === "history") {
+    actions.requestHistoryRestore("rev-1", "保存");
+    await actions.confirmHistoryRestore(false);
+    expect(store.getState().text).toBe("restored history");
+  } else {
+    expect(store.getState().dialog?.kind).toBe("restore");
+    actions.restoreDecline();
+    await actions.requestSelect(PATH_B);
+    await actions.requestSelect(path);
+    expect(store.getState().dialog).toBeNull();
+  }
+
+  actions.setText("later draft");
+  const selectB = actions.requestSelect(PATH_B);
+  await vi.waitFor(() => {
+    expect(store.getState().dialog).toMatchObject({ kind: "leave", backup: "recoverable" });
+  });
+  actions.leaveDiscard();
+  await selectB;
+  expect(store.getState().current).toBe(PATH_B);
+  expect(draft).toBe("later draft");
+  await actions.requestSelect(path);
+  expect(store.getState().dialog?.kind).toBe("restore");
+});
+
 test("review2-fminor a nonretryable load error does not tell users to click Retry", async () => {
   handlers["articles.get"] = () => { throw rpcError("not_found"); };
   render(wrap(<ArticlesPage />));

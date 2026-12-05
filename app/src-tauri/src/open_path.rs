@@ -6,7 +6,8 @@
 //!   - `articles/` 直下の `.md` ファイル
 //!   - `.auto-note/history/` 配下のフォルダと `.md` ファイル
 
-use std::path::{Component, Path, PathBuf};
+use std::io;
+use std::path::{self, Component, Path, PathBuf};
 
 use crate::error::{ErrorKind, RpcErrorData};
 
@@ -23,8 +24,14 @@ fn is_md(path: &Path) -> bool {
 pub struct ProjectDir(PathBuf);
 
 impl ProjectDir {
-    pub fn at_startup(configured: &Path) -> std::io::Result<Self> {
-        configured.canonicalize().map(Self)
+    pub fn at_startup(configured: &Path) -> io::Result<Self> {
+        match dunce::canonicalize(configured) {
+            Ok(path) => Ok(Self(path)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                path::absolute(configured).map(Self)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub fn as_path(&self) -> &Path {
@@ -36,7 +43,7 @@ impl ProjectDir {
     }
 }
 
-/// 起動時に canonicalize したプロジェクトを基準に、開いてよい実体パスを返す。
+/// 起動時に確定したプロジェクトを基準に、開いてよい実体パスを返す。
 pub fn resolve_project_path(project: &Path, rel: &str) -> Result<PathBuf, RpcErrorData> {
     let rel_path = Path::new(rel);
     if rel.is_empty() || rel.starts_with(['/', '\\']) || rel_path.is_absolute() {
@@ -56,6 +63,14 @@ pub fn resolve_project_path(project: &Path, rel: &str) -> Result<PathBuf, RpcErr
         .canonicalize()
         .map_err(|_| RpcErrorData::new(ErrorKind::NotFound, "ファイルが見つかりません", false))?;
 
+    // On Windows the canonical target can use a verbatim prefix even when the project passed to the sidecar does not.
+    let project_path = dunce::simplified(project);
+    let Some(project) = target
+        .ancestors()
+        .find(|ancestor| dunce::simplified(ancestor) == project_path)
+    else {
+        return Err(rejected("このアプリからは開けない場所です"));
+    };
     let articles = project.join("articles");
     let history = project.join(".auto-note").join("history");
     let allowed = if target.parent() == Some(articles.as_path()) {
@@ -93,6 +108,43 @@ mod tests {
         resolve_project_path(&project.canonicalize().unwrap(), rel)
             .err()
             .map(|error| error.kind)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn review3_f2_startup_project_uses_a_regular_windows_path() {
+        let dir = project();
+        let project = ProjectDir::at_startup(dir.path()).unwrap();
+
+        assert!(!project.as_path().to_string_lossy().starts_with(r"\\?\"));
+        assert_eq!(
+            project.resolve("articles/a.md").unwrap(),
+            dir.path().join("articles/a.md").canonicalize().unwrap()
+        );
+        assert!(project.resolve(".auto-note/history/a").is_ok());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn review3_f2_startup_project_returns_the_canonical_path() {
+        let dir = project();
+        let configured = dir.path().join("articles/..");
+        let project = ProjectDir::at_startup(&configured).unwrap();
+
+        assert_eq!(project.as_path(), dir.path().canonicalize().unwrap());
+    }
+
+    #[test]
+    fn review3_startup_project_accepts_a_missing_folder() {
+        let parent = tempfile::tempdir_in(".").unwrap();
+        let configured = Path::new(parent.path().file_name().unwrap()).join("missing-project");
+        let project = ProjectDir::at_startup(&configured).unwrap();
+
+        assert_eq!(
+            project.as_path(),
+            std::env::current_dir().unwrap().join(&configured)
+        );
+        assert!(!project.as_path().exists());
     }
 
     #[test]
