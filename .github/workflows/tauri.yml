@@ -155,8 +155,12 @@ jobs:
         run: npm run build
       # tauri.conf.json の beforeBuildCommand が web build を再度走らせる(cwd = app/web)。
       - name: Build NSIS installer
-        # app/ で実行すると Tauri CLI が app/e2e/package.json をフロントのディレクトリと取り違えるため、app/web から実行する
-        working-directory: app/web
+        # Tauri CLI はフロントのディレクトリを自動検出すると app/e2e/package.json を拾うため、
+        # TAURI_APP_PATH / TAURI_FRONTEND_PATH で明示する(app/web からだと src-tauri を見つけられない)
+        working-directory: app
+        env:
+          TAURI_APP_PATH: ${{ github.workspace }}/app/src-tauri
+          TAURI_FRONTEND_PATH: ${{ github.workspace }}/app/web
         run: npx --yes @tauri-apps/cli@2 build --bundles nsis
       # NOTE: python-build-standalone の sidecar 同梱は P0 では未実装。
       # そのためここでは installer(.exe)が生成されたことだけを検証する。
